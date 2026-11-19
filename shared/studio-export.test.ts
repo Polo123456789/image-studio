@@ -36,11 +36,10 @@ test('when active images are unreviewed, defaults to all even if historical vers
   expect(ids(concepts)).toEqual(['/one-0.png', '/two-0.png'])
   expect(ids(concepts, 'mixed')).toEqual(ids(concepts, 'all'))
 })
-test('mixed export follows the concept label while exporting only the active version', () => {
-  const mixed = concept('mixed', ['bad'])
-  mixed.formats[0]!.variants[0]!.reviewRating = 'good'
-  expect(ids([mixed], 'mixed')).toEqual(['/mixed-0.png'])
-  expect(ids([mixed])).toEqual([])
+test('a good historical version does not include an all-bad concept in mixed export', () => {
+  const bad = concept('bad', ['bad'])
+  bad.formats[0]!.variants[0]!.reviewRating = 'good'
+  expect(ids([bad], 'mixed')).toEqual([])
 })
 test('reviewed all-bad projects have an empty default export and remain available in all', () => {
   expect(ids([concept('bad', ['bad'])])).toEqual([])

@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { createError } from 'h3'
-import { studioConceptReviewStatus } from '../../../shared/review-status'
+import { canDiscardBadStudioConcept } from '../../../shared/review-status'
 
 import type {
   StudioConcept,
@@ -418,7 +418,7 @@ export function discardBadStudioConcepts(slug: string, conceptIds: unknown): str
   return db.transaction((tx) => {
     const project = getStudioProjectBySlug(slug)
     const selected = project.concepts.filter(concept => conceptIds.includes(concept.id))
-    if (selected.length !== conceptIds.length || selected.some(concept => studioConceptReviewStatus(concept) !== 'bad')) {
+    if (selected.length !== conceptIds.length || selected.some(concept => !canDiscardBadStudioConcept(concept))) {
       throw createError({ statusCode: 409, statusMessage: 'Los conceptos cambiaron. Actualiza la página y revisa cuáles tienen todas las imágenes malas.' })
     }
     const now = new Date()

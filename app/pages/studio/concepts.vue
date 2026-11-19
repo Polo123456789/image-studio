@@ -80,7 +80,7 @@
         <div v-for="concept in sortedConcepts" :key="concept.id" :class="concept.id === mobileConceptId ? '' : 'hidden lg:block'">
           <div v-if="concept === badConcepts[0]" class="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-6">
             <h2 class="text-sm text-text-muted">Todas malas · {{ badConcepts.length }} {{ badConcepts.length === 1 ? 'concepto' : 'conceptos' }}</h2>
-            <button type="button" :disabled="discardingBadConcepts || reviewSaving || badConcepts.some(item => isConceptGenerating(item.id))" class="rounded-lg border border-danger/40 px-3 py-2 text-xs text-danger transition hover:bg-danger/10 disabled:opacity-40" @click="openDiscardBadConcepts">Eliminar todas malas · {{ badConcepts.length }}</button>
+            <button v-if="discardableBadConcepts.length" type="button" :disabled="discardingBadConcepts || reviewSaving || discardableBadConcepts.some(item => isConceptGenerating(item.id))" class="rounded-lg border border-danger/40 px-3 py-2 text-xs text-danger transition hover:bg-danger/10 disabled:opacity-40" @click="openDiscardBadConcepts">Eliminar todas malas · {{ discardableBadConcepts.length }}</button>
           </div>
           <StudioConceptCard
             :concept="concept"
@@ -226,7 +226,7 @@ import StudioReviewQueue from '~/components/studio/StudioReviewQueue.vue'
 import StudioDiscardBadConceptsModal from '~/components/studio/StudioDiscardBadConceptsModal.vue'
 import StudioExportButton from '~/components/studio/StudioExportButton.vue'
 import type { StudioConcept } from '#shared/types/studio'
-import { sortConceptsByReview, studioConceptReviewStatus } from '#shared/review-status'
+import { canDiscardBadStudioConcept, sortConceptsByReview, studioConceptReviewStatus } from '#shared/review-status'
 
 const {
   discardBadConcepts, discardingBadConcepts, discardBadError,
@@ -299,10 +299,11 @@ function moveMobileConcept(delta: number) {
   if (next) mobileConceptId.value = next.id
 }
 const badConcepts = computed(() => sortedConcepts.value.filter(concept => studioConceptReviewStatus(concept) === 'bad'))
+const discardableBadConcepts = computed(() => badConcepts.value.filter(canDiscardBadStudioConcept))
 const discardCandidates = ref<StudioConcept[]>([])
 function openDiscardBadConcepts() {
   discardBadError.value = ''
-  discardCandidates.value = [...badConcepts.value]
+  discardCandidates.value = [...discardableBadConcepts.value]
 }
 async function confirmDiscardBadConcepts() {
   if (await discardBadConcepts(discardCandidates.value.map(concept => concept.id))) discardCandidates.value = []

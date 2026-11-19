@@ -1,8 +1,10 @@
 import type { StudioConcept } from './types/studio'
 
 export function studioConceptReviewSummary(concept: StudioConcept) {
-  const images = concept.formats.flatMap(format => format.variants)
-    .filter(variant => Boolean(variant.imageUrl?.trim()))
+  const images = concept.formats.flatMap(format => {
+    const activeVariant = format.variants.find(variant => variant.id === format.activeVariantId)
+    return activeVariant?.imageUrl?.trim() ? [activeVariant] : []
+  })
   const total = images.length
   const reviewed = images.filter(image => image.reviewRating === 'good' || image.reviewRating === 'bad').length
   const status: 'good' | 'mixed' | 'bad' = total && images.every(image => image.reviewRating === 'good') ? 'good'
@@ -14,6 +16,12 @@ export function studioConceptReviewSummary(concept: StudioConcept) {
 
 export function studioConceptReviewStatus(concept: StudioConcept): 'good' | 'mixed' | 'bad' {
   return studioConceptReviewSummary(concept).status
+}
+
+export function canDiscardBadStudioConcept(concept: StudioConcept): boolean {
+  const images = concept.formats.flatMap(format => format.variants)
+    .filter(variant => Boolean(variant.imageUrl?.trim()))
+  return images.length > 0 && images.every(image => image.reviewRating === 'bad')
 }
 
 export function sortConceptsByReview(concepts: StudioConcept[]): StudioConcept[] {

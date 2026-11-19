@@ -23,12 +23,15 @@ test('orders all good, mixed or pending, then all bad without mutating the sourc
   expect(concepts).toEqual(original)
 })
 
-test('includes historical versions and ignores variants without an image', () => {
-  const mixed = concept('mixed', ['good'])
-  mixed.formats[0]!.variants.push({ ...mixed.formats[0]!.variants[0]!, id: 'old', reviewRating: 'bad' })
-  const good = concept('good', ['good'])
-  good.formats[0]!.variants.push({ ...good.formats[0]!.variants[0]!, id: 'failed', imageUrl: '', reviewRating: null })
-  expect(sortConceptsByReview([mixed, good]).map(item => item.id)).toEqual(['good', 'mixed'])
+test('marks a concept good when all active images are good despite a bad historical version', () => {
+  const item = concept('item', ['good', 'good'])
+  const format = item.formats[0]!
+  format.variants.push({ ...format.variants[0]!, id: 'old', reviewRating: 'bad' })
+  expect(studioConceptReviewSummary(item))
+    .toEqual({ status: 'good', total: 2, reviewed: 2, label: 'Todas buenas' })
+
+  format.activeVariantId = 'old'
+  expect(studioConceptReviewSummary(item).label).toBe('Mixto')
 })
 
 test('uses the same status for labels and sorting, keeping empty and pending concepts mixed', () => {
@@ -50,12 +53,10 @@ test('distinguishes incomplete reviews from fully reviewed mixed concepts withou
     .toEqual({ status: 'mixed', total: 0, reviewed: 0, label: 'Sin imágenes' })
 })
 
-test('review progress counts historical images and ignores empty generations', () => {
-  const item = concept('historical', ['good'])
-  item.formats[0]!.variants.push(
-    { ...item.formats[0]!.variants[0]!, id: 'old', reviewRating: null },
-    { ...item.formats[0]!.variants[0]!, id: 'failed', imageUrl: ' ', reviewRating: null }
-  )
+test('ignores formats with an empty or missing active image', () => {
+  const item = concept('item', ['good', null, null])
+  item.formats[1]!.variants[0]!.imageUrl = ' '
+  item.formats[2]!.activeVariantId = null
   expect(studioConceptReviewSummary(item))
-    .toEqual({ status: 'mixed', total: 2, reviewed: 1, label: 'Pendiente' })
+    .toEqual({ status: 'good', total: 1, reviewed: 1, label: 'Todas buenas' })
 })
