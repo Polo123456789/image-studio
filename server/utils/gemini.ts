@@ -11,7 +11,8 @@ import { logServerError } from './error-logging'
 import { getStudioGenerationErrorMessage } from './studio/generation-errors'
 import { getStyleGuidesByIds } from './style-guides'
 
-const textModel = 'gemini-3.8-flash'
+const conceptModel = 'gemini-4-neon'
+const styleGuideModel = 'gemini-3.8-flash'
 const imageModel = 'gemini-nano-banana-2.1'
 
 function getClient() {
@@ -292,7 +293,7 @@ export async function reverseEngineerStyleGuide(files: File[], description: stri
   }
 
   const response = await ai.models.generateContent({
-    model: textModel,
+    model: styleGuideModel,
     contents: {
       parts
     }
@@ -321,7 +322,7 @@ export async function generateConceptSeeds(payload: StudioBriefPayload): Promise
     }]))
 
     const response = await ai.models.generateContent({
-      model: textModel,
+      model: conceptModel,
       contents: buildCreativePrompt(payload),
       config: {
         responseMimeType: 'application/json',
@@ -361,7 +362,7 @@ export async function generateConceptSeeds(payload: StudioBriefPayload): Promise
       parsed = JSON.parse(text) as StudioConceptSeed[]
     }
     catch (error) {
-      logServerError('[gemini.concepts.invalid-json]', error, { model: textModel })
+      logServerError('[gemini.concepts.invalid-json]', error, { model: conceptModel })
       throw createError({ statusCode: 502, statusMessage: 'Gemini devolvio una respuesta de conceptos con JSON invalido.' })
     }
     if (!Array.isArray(parsed)) {
@@ -372,7 +373,7 @@ export async function generateConceptSeeds(payload: StudioBriefPayload): Promise
   }
   catch (error) {
     logServerError('[gemini.concepts.failed]', error, {
-      model: textModel,
+      model: conceptModel,
       conceptCount: payload.conceptCount,
       aspectRatios: payload.aspectRatios.join(', ')
     })
