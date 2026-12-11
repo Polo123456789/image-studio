@@ -14,7 +14,7 @@ export default defineEventHandler(async (event): Promise<StudioConceptResponse> 
   const seedConcepts = await generateConceptSeeds({
     ...brief,
     conceptCount
-  })
+  }, project.pausedCreativeStyles.map(style => style.id))
 
   if (!seedConcepts.length) {
     throw createError({

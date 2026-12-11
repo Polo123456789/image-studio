@@ -1,5 +1,5 @@
 import type { StudioRegenerationTask } from '../utils/studio-regenerations'
-import type { StudioBriefPayload, StudioConcept, StudioConfirmedReviewRatings, StudioProject } from '../../shared/types/studio'
+import type { StudioBriefPayload, StudioConcept, StudioConfirmedReviewRatings, StudioProject, StudioPausedCreativeStyle } from '../../shared/types/studio'
 import { studioReviewKey } from '../utils/studio-review'
 
 const defaultBrief = (): StudioBriefPayload => ({
@@ -27,6 +27,8 @@ export function useStudioSession() {
   const projectSlug = useState<string>('studio-project-slug', () => '')
   const brief = useState<StudioBriefPayload>('studio-brief', defaultBrief)
   const concepts = useState<StudioConcept[]>('studio-concepts', () => [])
+  const pausedCreativeStyles = useState<StudioPausedCreativeStyle[]>('studio-paused-creative-styles', () => [])
+  const hasGeneratedConcepts = useState<boolean>('studio-has-generated-concepts', () => false)
   const confirmedReviewRatings = useState<StudioConfirmedReviewRatings>('studio-confirmed-review-ratings', () => ({}))
   const isGeneratingConcepts = useState<boolean>('studio-is-generating-concepts', () => false)
   const generationMessage = useState<string>('studio-generation-message', () => '')
@@ -42,12 +44,16 @@ export function useStudioSession() {
     projectSlug.value = project.slug
     brief.value = project.brief
     concepts.value = project.concepts
+    pausedCreativeStyles.value = project.pausedCreativeStyles || []
+    hasGeneratedConcepts.value = project.hasGeneratedConcepts
   }
 
   function clearProject() {
     projectSlug.value = ''
     brief.value = defaultBrief()
     concepts.value = []
+    pausedCreativeStyles.value = []
+    hasGeneratedConcepts.value = false
     isGeneratingConcepts.value = false
     generationMessage.value = ''
   }
@@ -57,6 +63,8 @@ export function useStudioSession() {
     projectSlug,
     brief,
     concepts,
+    pausedCreativeStyles,
+    hasGeneratedConcepts,
     confirmedReviewRatings,
     isGeneratingConcepts,
     generationMessage,

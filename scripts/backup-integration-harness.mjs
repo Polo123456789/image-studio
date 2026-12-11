@@ -1,7 +1,6 @@
-import { execFileSync } from 'node:child_process'
 import { readFile, rename, rm, stat } from 'node:fs/promises'
 import { writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 
 import AdmZip from 'adm-zip'
 import Database from 'better-sqlite3'
@@ -53,12 +52,14 @@ const rootInodeBefore = (await stat(uploadsRoot)).ino
 await backup.importFullBackupArchive(new File([archiveBuffer], archive.fileName, { type: 'application/zip' }))
 
 // A restored legacy backup must not try to add review_rating again on the next deployment.
-execFileSync('bun', ['run', 'db:migrate'], { env: process.env, stdio: 'pipe' })
+const { migrate } = jiti('drizzle-orm/better-sqlite3/migrator')
+migrate(jiti('../server/db/client.ts').db, { migrationsFolder: resolve('server/db/migrations') })
 
 const restoredSqlite = new Database(databasePath, { readonly: true })
 const projectName = restoredSqlite.prepare('select project_name from studio_projects where id = 1').pluck().get()
 const reviewExcluded = restoredSqlite.prepare('select review_excluded from studio_variants where id = 1').pluck().get()
 const reviewRating = restoredSqlite.prepare('select review_rating from studio_variants where id = 1').pluck().get()
+const pausedStyleCount = restoredSqlite.prepare('select count(*) from studio_project_style_pauses').pluck().get()
 restoredSqlite.close()
 
 const result = JSON.stringify({
@@ -67,6 +68,7 @@ const result = JSON.stringify({
   projectName,
   reviewRating,
   reviewExcluded,
+  pausedStyleCount,
   rootMountPointPreserved: (await stat(uploadsRoot)).ino === rootInodeBefore,
   originalRestored: Boolean(await stat(join(uploadsRoot, 'generated', 'originals', 'aa', 'original.png'))),
   maintenanceReleased: backup.getBackupRestoreState().restoreInProgress === false

@@ -30,9 +30,19 @@ const maxBackupUploadBytes = positiveLimit(process.env.IMAGE_STUDIO_BACKUP_MAX_B
 const maxBackupEntryCount = positiveLimit(process.env.IMAGE_STUDIO_BACKUP_MAX_ENTRIES, 100_000)
 const maxBackupExpandedBytes = positiveLimit(process.env.IMAGE_STUDIO_BACKUP_MAX_EXPANDED_BYTES, 10 * 1024 * 1024 * 1024)
 const allowedZipPrefixes = ['manifest.json', 'db/local.db', 'uploads/']
-const expectedSchemaHash = 'fd160e4ffccb5f2f2035eff02e22f09339f5837b2fed6b84f165dc52f33b305a'
+const expectedSchemaHash = '8e3fac7e94ec5b4973eae860c8aa497acf607caceca873a15b9a47159b8a4a8c'
+const beforePausesSchemaHash = 'fd160e4ffccb5f2f2035eff02e22f09339f5837b2fed6b84f165dc52f33b305a'
 const reviewSchemaHash = '8512757629fc7cdc5d641b531fc4aa465c02ba3c0ff21eb93fe0eab91a2d423b'
 const legacySchemaHash = '995039db0d088039879693c6c60299c89f32e13ac230398a7ace9dd7ced656eb'
+const stylePauseMigrationSql = `CREATE TABLE \`studio_project_style_pauses\` (
+	\`id\` integer PRIMARY KEY AUTOINCREMENT NOT NULL,
+	\`project_id\` integer NOT NULL,
+	\`creative_style_id\` integer NOT NULL,
+	FOREIGN KEY (\`project_id\`) REFERENCES \`studio_projects\`(\`id\`) ON UPDATE no action ON DELETE cascade,
+	FOREIGN KEY (\`creative_style_id\`) REFERENCES \`creative_styles\`(\`id\`) ON UPDATE no action ON DELETE cascade
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX \`studio_project_style_pauses_project_style_unique\` ON \`studio_project_style_pauses\` (\`project_id\`,\`creative_style_id\`);`
 
 interface BackupManifest {
   app: 'image-studio'
@@ -326,6 +336,9 @@ function validateExtractedSqliteFile(sqlitePath: string) {
     if (previousHash === legacySchemaHash || previousHash === reviewSchemaHash) {
       upgrades.push({ tag: '0014_tired_diamondback', sql: 'ALTER TABLE `studio_variants` ADD `review_excluded` integer DEFAULT false NOT NULL;' })
     }
+    if ([legacySchemaHash, reviewSchemaHash, beforePausesSchemaHash].includes(previousHash)) {
+      upgrades.push({ tag: '0015_free_talos', sql: stylePauseMigrationSql })
+    }
     if (upgrades.length) {
       sqlite.transaction(() => {
         sqlite.exec('CREATE TABLE IF NOT EXISTS "__drizzle_migrations" (id INTEGER PRIMARY KEY AUTOINCREMENT, hash text NOT NULL, created_at numeric)')
@@ -346,6 +359,7 @@ function validateExtractedSqliteFile(sqlitePath: string) {
       assets: ['id', 'name', 'original_file_name', 'file_path', 'mime_type', 'file_size', 'hash', 'description', 'tags', 'brand_id', 'created_at', 'updated_at'],
       creative_styles: ['id', 'name', 'description', 'reference_image_path', 'position', 'is_active', 'created_at', 'updated_at'],
       studio_projects: ['id', 'slug', 'project_name', 'brief', 'created_at', 'updated_at'],
+      studio_project_style_pauses: ['id', 'project_id', 'creative_style_id'],
       studio_concepts: ['id', 'project_id', 'concept_key', 'title', 'subtitle', 'rationale', 'creative_style_id', 'creative_style_name', 'approved_at', 'position', 'discarded_at', 'created_at', 'updated_at'],
       studio_concept_formats: ['id', 'concept_id', 'ratio', 'is_preview_source', 'prompt_draft', 'generation_error', 'active_variant_key', 'created_at', 'updated_at'],
       studio_variants: ['id', 'format_id', 'variant_key', 'label', 'mode', 'prompt', 'image_url', 'thumbnail_url', 'image_mime_type', 'image_file_size', 'image_width', 'image_height', 'image_hash', 'created_at', 'review_rating', 'review_excluded']
@@ -362,6 +376,7 @@ function validateExtractedSqliteFile(sqlitePath: string) {
       'studio_concept_formats_concept_id_ratio_unique',
       'studio_concepts_project_id_concept_key_unique',
       'studio_projects_slug_unique',
+      'studio_project_style_pauses_project_style_unique',
       'studio_variants_format_id_variant_key_unique',
       'studio_variants_image_hash_index',
       'style_guides_name_brand_unique'
@@ -371,6 +386,7 @@ function validateExtractedSqliteFile(sqlitePath: string) {
       style_guides: ['brand_id:brands:id'],
       assets: ['brand_id:brands:id'],
       studio_concepts: ['project_id:studio_projects:id', 'creative_style_id:creative_styles:id'],
+      studio_project_style_pauses: ['project_id:studio_projects:id', 'creative_style_id:creative_styles:id'],
       studio_concept_formats: ['concept_id:studio_concepts:id'],
       studio_variants: ['format_id:studio_concept_formats:id']
     }

@@ -72,6 +72,14 @@ export const studioProjects = sqliteTable('studio_projects', {
   slugUnique: uniqueIndex('studio_projects_slug_unique').on(table.slug)
 }))
 
+export const studioProjectStylePauses = sqliteTable('studio_project_style_pauses', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  projectId: integer('project_id').notNull().references(() => studioProjects.id, { onDelete: 'cascade' }),
+  creativeStyleId: integer('creative_style_id').notNull().references(() => creativeStyles.id, { onDelete: 'cascade' })
+}, (table) => ({
+  projectStyleUnique: uniqueIndex('studio_project_style_pauses_project_style_unique').on(table.projectId, table.creativeStyleId)
+}))
+
 export const studioConcepts = sqliteTable('studio_concepts', {
   id: integer('id').primaryKey({ autoIncrement: true }),
   projectId: integer('project_id').notNull().references(() => studioProjects.id),

@@ -65,11 +65,8 @@
         {{ initialLoadError }}
       </div>
 
-      <div v-else-if="!concepts.length" class="rounded-lg border border-border bg-surface px-6 py-8 text-sm text-text-muted">
-        No hay conceptos disponibles. Vuelve al brief y genera una nueva tanda.
-      </div>
-
       <div v-else class="space-y-4 lg:space-y-10">
+        <p v-if="!concepts.length" class="rounded-lg border border-border bg-surface px-6 py-8 text-sm text-text-muted">No hay conceptos disponibles. Puedes generar más con el mismo brief.</p>
         <nav v-if="sortedConcepts.length" aria-label="Elegir concepto" class="flex items-center gap-2 rounded-xl border border-border bg-surface p-2 lg:hidden">
           <button type="button" aria-label="Concepto anterior" :disabled="mobileConceptIndex <= 0" class="rounded-lg border border-border px-3 disabled:opacity-40" @click="moveMobileConcept(-1)">←</button>
           <label class="min-w-0 flex-1 text-xs text-text-muted"><span class="sr-only">Concepto {{ mobileConceptIndex + 1 }} de {{ sortedConcepts.length }}</span>
@@ -80,15 +77,18 @@
         <div v-for="concept in sortedConcepts" :key="concept.id" :class="concept.id === mobileConceptId ? '' : 'hidden lg:block'">
           <div v-if="concept === badConcepts[0]" class="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-6">
             <h2 class="text-sm text-text-muted">Todas malas · {{ badConcepts.length }} {{ badConcepts.length === 1 ? 'concepto' : 'conceptos' }}</h2>
-            <button v-if="discardableBadConcepts.length" type="button" :disabled="discardingBadConcepts || reviewSaving || discardableBadConcepts.some(item => isConceptGenerating(item.id))" class="rounded-lg border border-danger/40 px-3 py-2 text-xs text-danger transition hover:bg-danger/10 disabled:opacity-40" @click="openDiscardBadConcepts">Eliminar todas malas · {{ discardableBadConcepts.length }}</button>
+            <button v-if="discardableBadConcepts.length" type="button" :disabled="discardingBadConcepts || stylePauseSaving || loadingMoreConcepts || reviewSaving || discardableBadConcepts.some(item => isConceptGenerating(item.id))" class="rounded-lg border border-danger/40 px-3 py-2 text-xs text-danger transition hover:bg-danger/10 disabled:opacity-40" @click="openDiscardBadConcepts">Eliminar todas malas · {{ discardableBadConcepts.length }}</button>
           </div>
           <StudioConceptCard
             :concept="concept"
+            :style-paused="pausedCreativeStyles.some(style => style.id === concept.creativeStyleId)"
+            :style-pause-saving="stylePauseSaving || discardingBadConcepts || loadingMoreConcepts"
+            :style-good-image-count="concept.creativeStyleId ? studioStyleGoodImageCount(concepts, concept.creativeStyleId) : 0"
             :review-saving="reviewSaving || discardingBadConcepts"
             :uses-preview="usesPreview"
             :finalization-strategy="finalizationStrategy(concept.id, concept.selectedRatio)"
             :finalizing="isFinalizing(concept.id, concept.selectedRatio)"
-            :generation-busy="isConceptGenerating(concept.id) || discardingBadConcepts"
+            :generation-busy="isConceptGenerating(concept.id) || discardingBadConcepts || stylePauseSaving"
             :request-error="generationError(concept.id, concept.selectedRatio)"
             :index="concepts.indexOf(concept)"
             :focused="focusedConceptId === concept.id"
@@ -114,6 +114,7 @@
             @reset-prompt="resetPrompt"
             @select-variant="selectVariant"
             @use-style="useConceptStyleForNextGenerations"
+            @pause-style="setCreativeStylePaused"
           />
         </div>
 
@@ -129,8 +130,19 @@
               <span class="text-xs text-text-muted">Las siguientes tandas usaran el estilo seleccionado.</span>
             </div>
             <p v-else class="mt-3 text-xs leading-5 text-text-muted">
-              Sin estilo fijo: Gemini elegira el mejor estilo para cada concepto usando la biblioteca activa.
+              Sin estilo fijo: Gemini elegirá el mejor estilo para cada concepto entre los disponibles en esta campaña.
             </p>
+
+            <details v-if="pausedCreativeStyles.length" open class="mt-5 w-full rounded-lg border border-border px-4 py-3 text-left">
+              <summary class="text-sm text-text">Estilos pausados <span class="ml-2 text-text-muted">{{ pausedCreativeStyles.length }}</span></summary>
+              <p class="mt-2 text-xs text-text-muted">Pausados hasta que los reactives.</p>
+              <ul class="mt-2 divide-y divide-border">
+                <li v-for="style in pausedCreativeStyles" :key="style.id" class="flex flex-wrap items-center justify-between gap-3 py-2 text-sm">
+                  <span>{{ style.name }}</span>
+                  <button type="button" :disabled="stylePauseSaving || discardingBadConcepts || loadingMoreConcepts" class="rounded border border-border px-3 py-2 text-xs text-text-muted transition hover:border-accent hover:text-text disabled:opacity-40" :aria-label="`Reactivar ${style.name}`" @click="setCreativeStylePaused(style.id, false)">Reactivar</button>
+                </li>
+              </ul>
+            </details>
 
             <div class="mt-5 flex items-center gap-3">
               <AppSelect v-model="moreConceptCountValue" class="w-20">
@@ -141,7 +153,7 @@
 
               <AppButton
                 type="button"
-                :disabled="loadingMoreConcepts"
+                :disabled="loadingMoreConcepts || stylePauseSaving || discardingBadConcepts"
                 @click="generateMoreConcepts"
               >
                 {{ loadingMoreConcepts ? 'Generando...' : 'Generar mas conceptos' }}
@@ -208,6 +220,8 @@
       <StudioDiscardBadConceptsModal
         v-if="discardCandidates.length"
         :concepts="discardCandidates"
+        :all-concepts="concepts"
+        :paused-styles="pausedCreativeStyles"
         :saving="discardingBadConcepts"
         :error="discardBadError"
         @close="discardCandidates = []"
@@ -227,8 +241,10 @@ import StudioDiscardBadConceptsModal from '~/components/studio/StudioDiscardBadC
 import StudioExportButton from '~/components/studio/StudioExportButton.vue'
 import type { StudioConcept } from '#shared/types/studio'
 import { canDiscardBadStudioConcept, sortConceptsByReview, studioConceptReviewStatus } from '#shared/review-status'
+import { studioStyleGoodImageCount } from '#shared/studio-creative-styles'
 
 const {
+  pausedCreativeStyles, stylePauseSaving, setCreativeStylePaused,
   discardBadConcepts, discardingBadConcepts, discardBadError,
   reviewTotalPending, reviewScope, reviewHasLatestBatch, setReviewScope,
   reviewOpen, reviewSaving, reviewError, reviewMessage,
@@ -305,8 +321,8 @@ function openDiscardBadConcepts() {
   discardBadError.value = ''
   discardCandidates.value = [...discardableBadConcepts.value]
 }
-async function confirmDiscardBadConcepts() {
-  if (await discardBadConcepts(discardCandidates.value.map(concept => concept.id))) discardCandidates.value = []
+async function confirmDiscardBadConcepts(pauseStyleIds: number[]) {
+  if (await discardBadConcepts(discardCandidates.value.map(concept => concept.id), pauseStyleIds)) discardCandidates.value = []
 }
 
 const moreConceptCountValue = computed<string>({
