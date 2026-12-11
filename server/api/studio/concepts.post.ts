@@ -9,9 +9,9 @@ export default defineEventHandler(async (event): Promise<StudioConceptResponse> 
 
   const brief = payload.brief
 
-  updateStudioProjectBrief(payload.projectSlug, brief)
+  const project = updateStudioProjectBrief(payload.projectSlug, brief)
 
-  const seedConcepts = await generateConceptSeeds(brief)
+  const seedConcepts = await generateConceptSeeds(brief, project.pausedCreativeStyles.map(style => style.id))
 
   if (!seedConcepts.length) {
     throw createError({

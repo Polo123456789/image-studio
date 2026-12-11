@@ -165,21 +165,31 @@
           <p class="mt-2 text-sm leading-6 text-text-muted/70">{{ concept.rationale }}</p>
 
           <div v-if="concept.creativeStyleName" class="mt-4 rounded-lg border border-border bg-surface-2/40 px-4 py-3">
-            <div class="flex items-center justify-between gap-3">
+            <div class="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <p class="font-mono text-[10px] uppercase tracking-[0.2em] text-text-muted">Estilo elegido</p>
                 <p class="mt-1 text-sm text-text">{{ concept.creativeStyleName }}</p>
               </div>
-
+              <span v-if="stylePaused" class="rounded border border-border px-2 py-1 text-[11px] text-text-muted">Pausado en esta campaña</span>
+            </div>
+            <div v-if="concept.creativeStyleId" class="mt-3 flex flex-wrap gap-2">
               <button
                 v-if="concept.creativeStyleId"
                 type="button"
-                class="rounded border border-accent/30 bg-accent/8 px-3 py-1.5 text-xs font-medium text-accent transition hover:border-accent hover:bg-accent/15"
+                :disabled="stylePaused || stylePauseSaving"
+                class="rounded border border-accent/30 bg-accent/8 px-3 py-1.5 text-xs font-medium text-accent transition hover:border-accent hover:bg-accent/15 disabled:opacity-40"
                 @click="$emit('use-style', concept.id)"
               >
-                Usar este estilo despues
+                Usar este estilo después
+              </button>
+              <button type="button" :disabled="stylePauseSaving" class="inline-flex items-center gap-1.5 rounded border border-border bg-surface px-3 py-1.5 text-xs font-medium text-text-muted transition hover:border-accent hover:text-text disabled:opacity-40" @click="emit('pause-style', concept.creativeStyleId, !stylePaused)">
+                <svg v-if="stylePaused" aria-hidden="true" class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m8 5 11 7-11 7z" /></svg>
+                <svg v-else aria-hidden="true" class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 5v14M16 5v14" /></svg>
+                {{ stylePaused ? 'Reactivar estilo' : 'Pausar estilo' }}
               </button>
             </div>
+            <p v-if="styleGoodImageCount" class="mt-3 text-xs leading-5 text-text-muted">Tiene {{ styleGoodImageCount }} {{ styleGoodImageCount === 1 ? 'imagen buena' : 'imágenes buenas' }} en esta campaña.</p>
+            <p v-if="stylePaused" role="status" class="mt-2 text-xs leading-5 text-text-muted">No se usará en nuevos conceptos de esta campaña hasta que lo reactives.</p>
           </div>
         </div>
 
@@ -379,9 +389,13 @@ const emit = defineEmits<{
   'reset-prompt': [conceptId: string]
   'select-variant': [conceptId: string, ratio: string, variantId: string]
   'use-style': [conceptId: string]
+  'pause-style': [creativeStyleId: number, paused: boolean]
 }>()
 
 const props = defineProps<{
+  stylePaused: boolean
+  stylePauseSaving: boolean
+  styleGoodImageCount: number
   reviewSaving: boolean
   usesPreview: boolean
   finalizationStrategy: StudioFinalizationStrategy

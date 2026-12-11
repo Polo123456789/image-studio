@@ -10,13 +10,16 @@ import type {
   StudioProjectListResponse,
   StudioVariantMode,
   StudioReviewPayload,
-  StudioReviewResponse
+  StudioReviewResponse,
+  StudioCreativeStylePausePayload
 } from '../../../shared/types/studio'
 import { db } from '../../db/client'
 import {
   studioConceptFormats,
   studioConcepts,
   studioProjects,
+  studioProjectStylePauses,
+  creativeStyles,
   studioVariants
 } from '../../db/schema'
 import { normalizeStudioBriefPayload, serializeStudioBrief, validateStudioConcepts } from './briefs'
@@ -35,6 +38,7 @@ import type {
   StudioConceptFormatRow,
   StudioConceptRow,
   StudioProjectRow,
+  StudioTransaction,
   StudioVariantRow
 } from './types'
 
@@ -275,7 +279,42 @@ function listProjectSummaries(projects: StudioProjectRow[], includeThumbnail: bo
 export function getStudioProjectBySlug(slug: string): StudioProject {
   const project = getStudioProjectRowBySlug(slug)
 
-  return mapProject(project, listMappedProjectConcepts(project.id))
+  const paused = db.select({ id: creativeStyles.id, name: creativeStyles.name })
+    .from(studioProjectStylePauses)
+    .innerJoin(creativeStyles, eq(creativeStyles.id, studioProjectStylePauses.creativeStyleId))
+    .where(eq(studioProjectStylePauses.projectId, project.id))
+    .orderBy(asc(creativeStyles.name)).all()
+  const mapped = mapProject(project, listMappedProjectConcepts(project.id), paused)
+  mapped.hasGeneratedConcepts = Boolean(db.select({ id: studioConcepts.id }).from(studioConcepts)
+    .where(eq(studioConcepts.projectId, project.id)).limit(1).get())
+  return mapped
+}
+
+function pauseProjectStyles(tx: StudioTransaction, project: StudioProject, ids: number[]) {
+  if (!ids.length) return
+  tx.insert(studioProjectStylePauses).values(ids.map(creativeStyleId => ({ projectId: project.id, creativeStyleId })))
+    .onConflictDoNothing().run()
+  if (project.brief.creativeStyleId && ids.includes(project.brief.creativeStyleId)) {
+    tx.update(studioProjects).set({ brief: serializeStudioBrief({ ...project.brief, creativeStyleId: null }) })
+      .where(eq(studioProjects.id, project.id)).run()
+  }
+}
+
+export function updateStudioProjectCreativeStylePause(slug: string, payload: StudioCreativeStylePausePayload): StudioProject {
+  if (!payload || !Number.isSafeInteger(payload.creativeStyleId) || payload.creativeStyleId <= 0 || typeof payload.paused !== 'boolean') {
+    throw createError({ statusCode: 400, statusMessage: 'Selecciona un estilo válido e indica si quieres pausarlo.' })
+  }
+  db.transaction(tx => {
+    const project = getStudioProjectBySlug(slug)
+    const style = tx.select({ id: creativeStyles.id }).from(creativeStyles).where(eq(creativeStyles.id, payload.creativeStyleId)).get()
+    if (!style) throw createError({ statusCode: 404, statusMessage: 'El estilo ya no existe.' })
+    if (payload.paused) pauseProjectStyles(tx, project, [payload.creativeStyleId])
+    else tx.delete(studioProjectStylePauses).where(and(
+      eq(studioProjectStylePauses.projectId, project.id), eq(studioProjectStylePauses.creativeStyleId, payload.creativeStyleId)
+    )).run()
+    tx.update(studioProjects).set({ updatedAt: new Date() }).where(eq(studioProjects.id, project.id)).run()
+  })
+  return getStudioProjectBySlug(slug)
 }
 
 export function listStudioProjects(): StudioProjectListItem[] {
@@ -341,6 +380,12 @@ export function updateStudioProjectBrief(slug: string, brief: unknown): StudioPr
   const project = getStudioProjectRowBySlug(slug)
   const normalizedBrief = normalizeStudioBriefPayload(brief)
 
+  // A stale brief editor must not pin a style paused elsewhere in this campaign.
+  const paused = db.select().from(studioProjectStylePauses)
+    .where(eq(studioProjectStylePauses.projectId, project.id)).all()
+  if (paused.some(style => style.creativeStyleId === normalizedBrief.creativeStyleId)) {
+    throw createError({ statusCode: 409, statusMessage: 'Ese estilo está pausado en esta campaña. Reactívalo antes de seleccionarlo.' })
+  }
   db.update(studioProjects)
     .set({
       projectName: normalizedBrief.projectName,
@@ -409,11 +454,16 @@ export function discardStudioConcept(slug: string, conceptId: string): StudioCon
   return getStudioProjectBySlug(slug).concepts
 }
 
-export function discardBadStudioConcepts(slug: string, conceptIds: unknown): string[] {
+export function discardBadStudioConcepts(slug: string, conceptIds: unknown, pauseStyleIds: unknown = []): string[] {
   if (!Array.isArray(conceptIds) || !conceptIds.length || conceptIds.length > 1000
     || !conceptIds.every(id => typeof id === 'string' && id.trim())
     || new Set(conceptIds).size !== conceptIds.length) {
     throw createError({ statusCode: 400, statusMessage: 'Selecciona conceptos válidos para eliminar.' })
+  }
+  if (!Array.isArray(pauseStyleIds) || pauseStyleIds.length > 1000
+    || !pauseStyleIds.every(id => Number.isSafeInteger(id) && id > 0)
+    || new Set(pauseStyleIds).size !== pauseStyleIds.length) {
+    throw createError({ statusCode: 400, statusMessage: 'Selecciona estilos válidos para pausar.' })
   }
   return db.transaction((tx) => {
     const project = getStudioProjectBySlug(slug)
@@ -421,6 +471,10 @@ export function discardBadStudioConcepts(slug: string, conceptIds: unknown): str
     if (selected.length !== conceptIds.length || selected.some(concept => !canDiscardBadStudioConcept(concept))) {
       throw createError({ statusCode: 409, statusMessage: 'Los conceptos cambiaron. Actualiza la página y revisa cuáles tienen todas las imágenes malas.' })
     }
+    if (pauseStyleIds.some(id => !selected.some(concept => concept.creativeStyleId === id))) {
+      throw createError({ statusCode: 409, statusMessage: 'Los estilos cambiaron. Actualiza la página antes de eliminar.' })
+    }
+    pauseProjectStyles(tx, project, pauseStyleIds)
     const now = new Date()
     tx.update(studioConcepts).set({ discardedAt: now, updatedAt: now })
       .where(and(eq(studioConcepts.projectId, project.id), inArray(studioConcepts.conceptKey, conceptIds)))

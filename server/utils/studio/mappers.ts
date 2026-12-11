@@ -2,6 +2,7 @@ import type {
   StudioConcept,
   StudioConceptFormat,
   StudioProject,
+  StudioPausedCreativeStyle,
   StudioProjectListItem,
   StudioVariant
 } from '../../../shared/types/studio'
@@ -82,12 +83,14 @@ export function mapConceptRows(
   })
 }
 
-export function mapProject(project: StudioProjectRow, concepts: StudioConcept[]): StudioProject {
+export function mapProject(project: StudioProjectRow, concepts: StudioConcept[], pausedCreativeStyles: StudioPausedCreativeStyle[] = []): StudioProject {
   return {
     id: project.id,
     slug: project.slug,
     brief: parseStoredStudioBrief(project.brief),
     concepts,
+    pausedCreativeStyles,
+    hasGeneratedConcepts: concepts.length > 0,
     createdAt: project.createdAt.toISOString(),
     updatedAt: project.updatedAt.toISOString()
   }

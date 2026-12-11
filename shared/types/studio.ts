@@ -28,8 +28,25 @@ export interface StudioProject {
   slug: string
   brief: StudioBriefPayload
   concepts: StudioConcept[]
+  pausedCreativeStyles: StudioPausedCreativeStyle[]
+  hasGeneratedConcepts: boolean
   createdAt: string
   updatedAt: string
+}
+
+export interface StudioPausedCreativeStyle {
+  id: number
+  name: string
+}
+
+export interface StudioCreativeStylePausePayload {
+  creativeStyleId: number
+  paused: boolean
+}
+
+export interface StudioCreativeStylePauseResponse {
+  pausedCreativeStyles: StudioPausedCreativeStyle[]
+  brief: StudioBriefPayload
 }
 
 export interface StudioProjectListItem {
@@ -98,7 +115,7 @@ export interface StudioDiscardConceptPayload {
   conceptId: string
 }
 
-export interface StudioDiscardBadConceptsResponse {
+export interface StudioDiscardBadConceptsResponse extends StudioCreativeStylePauseResponse {
   discardedConceptIds: string[]
 }
 

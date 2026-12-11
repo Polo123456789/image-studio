@@ -2,6 +2,7 @@ import { trackStudioGeneration } from '../utils/studio-regenerations'
 import type {
 	StudioConcept,
 	StudioDiscardBadConceptsResponse,
+	StudioCreativeStylePauseResponse,
 	StudioConceptFormat,
 	StudioConceptListMutationResponse,
 	StudioConceptMutationResponse,
@@ -30,6 +31,8 @@ export async function useStudioConceptEditor() {
 		projectSlug,
 		brief,
 		concepts,
+		pausedCreativeStyles,
+		hasGeneratedConcepts,
 		confirmedReviewRatings,
 		isGeneratingConcepts,
 		generationMessage,
@@ -55,6 +58,7 @@ export async function useStudioConceptEditor() {
 	const loadingExport = ref(false);
 	const discardingBadConcepts = ref(false);
 	const discardBadError = ref("");
+	const stylePauseSaving = ref(false);
 	const extraConceptCounts = [1, 2, 3, 4];
 	const focusedConceptId = ref<string | null>(null);
 	const routeParamSlug = computed(() =>
@@ -159,6 +163,7 @@ export async function useStudioConceptEditor() {
 		if (
 			initialLoadError.value ||
 			concepts.value.length ||
+			hasGeneratedConcepts.value ||
 			!brief.value.projectName ||
 			!routeProjectSlug.value
 		) {
@@ -187,6 +192,7 @@ export async function useStudioConceptEditor() {
 
 			review.recordReviewBatch(response.concepts);
 			concepts.value = response.concepts;
+			hasGeneratedConcepts.value = true;
 			notifyGeneratedBatch(response.concepts);
 			generationMessage.value = "";
 			isGeneratingConcepts.value = false;
@@ -710,8 +716,8 @@ export async function useStudioConceptEditor() {
 		);
 	}
 
-	async function discardBadConcepts(conceptIds: string[]) {
-		if (discardingBadConcepts.value || review.reviewSaving.value || !routeProjectSlug.value) return false;
+	async function discardBadConcepts(conceptIds: string[], pauseStyleIds: number[] = []) {
+		if (discardingBadConcepts.value || stylePauseSaving.value || review.reviewSaving.value || !routeProjectSlug.value) return false;
 		const slug = routeProjectSlug.value;
 		discardingBadConcepts.value = true;
 		discardBadError.value = "";
@@ -719,9 +725,11 @@ export async function useStudioConceptEditor() {
 			await Promise.all(conceptIds.map(id => conceptMutationQueue.value[id] || Promise.resolve()));
 			if (conceptIds.some(isConceptGenerating)) throw new Error("Espera a que termine la generación de estos conceptos.");
 			const response = await $fetch<StudioDiscardBadConceptsResponse>(`/api/studio/projects/${encodeURIComponent(slug)}/concepts/discard-bad`, {
-				method: "PUT", body: { conceptIds },
+				method: "PUT", body: { conceptIds, pauseStyleIds },
 			});
 			if (routeProjectSlug.value !== slug) return false;
+			pausedCreativeStyles.value = response.pausedCreativeStyles;
+			brief.value = response.brief;
 			const discarded = new Set(response.discardedConceptIds);
 			concepts.value = concepts.value.filter(concept => !discarded.has(concept.id));
 			if (promptModalConceptId.value && discarded.has(promptModalConceptId.value)) closePromptModal();
@@ -737,7 +745,7 @@ export async function useStudioConceptEditor() {
 
 	async function generateMoreConcepts() {
 		const generationSlug = routeProjectSlug.value;
-		if (!routeProjectSlug.value) {
+		if (!routeProjectSlug.value || stylePauseSaving.value || discardingBadConcepts.value || loadingMoreConcepts.value) {
 			return;
 		}
 
@@ -767,6 +775,7 @@ export async function useStudioConceptEditor() {
 			if (routeProjectSlug.value !== generationSlug) return;
 			review.recordReviewBatch(response.concepts);
 			concepts.value = [...concepts.value, ...response.concepts];
+			hasGeneratedConcepts.value = true;
 			notifyGeneratedBatch(response.concepts);
 		} catch (error) {
 			moreConceptError.value = getRequestErrorMessage(
@@ -779,13 +788,13 @@ export async function useStudioConceptEditor() {
 	}
 
 	async function useConceptStyleForNextGenerations(conceptId: string) {
-		if (!routeProjectSlug.value) {
+		if (!routeProjectSlug.value || stylePauseSaving.value || discardingBadConcepts.value) {
 			return;
 		}
 
 		const concept = concepts.value.find((item) => item.id === conceptId);
 
-		if (!concept || !concept.creativeStyleId) {
+		if (!concept || !concept.creativeStyleId || pausedCreativeStyles.value.some(style => style.id === concept.creativeStyleId)) {
 			return;
 		}
 
@@ -795,10 +804,12 @@ export async function useStudioConceptEditor() {
 			creativeStyleId: concept.creativeStyleId,
 		};
 
+		const slug = routeProjectSlug.value;
+		stylePauseSaving.value = true;
 		sessionError.value = "";
 		try {
 			const response = await $fetch<StudioProjectResponse>(
-				`/api/studio/projects/${routeProjectSlug.value}/brief`,
+				`/api/studio/projects/${encodeURIComponent(slug)}/brief`,
 				{
 					method: "PUT",
 					body: {
@@ -807,9 +818,32 @@ export async function useStudioConceptEditor() {
 				},
 			);
 
-			setProject({ ...response.project, concepts: response.project.concepts.map(review.mergeReviewConcept) });
+			if (routeProjectSlug.value !== slug) return;
+			brief.value = response.project.brief;
+			pausedCreativeStyles.value = response.project.pausedCreativeStyles;
 		} catch (error) {
 			sessionError.value = getRequestErrorMessage(error, "No se pudo guardar el estilo para las siguientes generaciones.");
+		} finally {
+			stylePauseSaving.value = false;
+		}
+	}
+
+	async function setCreativeStylePaused(creativeStyleId: number, paused: boolean) {
+		if (!routeProjectSlug.value || stylePauseSaving.value || discardingBadConcepts.value || loadingMoreConcepts.value) return;
+		const slug = routeProjectSlug.value;
+		stylePauseSaving.value = true;
+		sessionError.value = "";
+		try {
+			const response = await $fetch<StudioCreativeStylePauseResponse>(`/api/studio/projects/${encodeURIComponent(slug)}/creative-styles`, {
+				method: "PUT", body: { creativeStyleId, paused },
+			});
+			if (routeProjectSlug.value !== slug) return;
+			pausedCreativeStyles.value = response.pausedCreativeStyles;
+			brief.value = response.brief;
+		} catch (error) {
+			sessionError.value = getRequestErrorMessage(error, "No se pudo cambiar la pausa del estilo. Intenta nuevamente.");
+		} finally {
+			stylePauseSaving.value = false;
 		}
 	}
 
@@ -1003,6 +1037,9 @@ export async function useStudioConceptEditor() {
 
 	return {
 		...review,
+		pausedCreativeStyles,
+		stylePauseSaving,
+		setCreativeStylePaused,
 		discardBadConcepts,
 		discardingBadConcepts,
 		discardBadError,

@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { GoogleGenAI, Type } from '@google/genai'
 
 import type { StudioBriefPayload, StudioConceptSeed } from '../../shared/types/studio'
+import { availableStudioCreativeStyles } from '../../shared/studio-creative-styles'
 import { getAssetInlineDataByIds, getAssetsByIds, resolveAssetFilePath } from './assets'
 import { inspectStudioImage, readStoredStudioImage } from './generated-images'
 import { getActiveCreativeStyles } from './creative-styles'
@@ -58,9 +59,10 @@ function shuffleArray<T>(items: T[]) {
 function normalizeCreativeStyleSelection(
   payload: StudioBriefPayload,
   seed: StudioConceptSeed,
-  activeCreativeStyleIds: Set<number>
+  activeCreativeStyleIds: Set<number>,
+  hasGuide: boolean
 ): StudioConceptSeed {
-  if (payload.styleGuideId) {
+  if (hasGuide) {
     return {
       ...seed,
       creativeStyleId: null,
@@ -87,13 +89,10 @@ function normalizeCreativeStyleSelection(
   return seed
 }
 
-function buildCreativePrompt(payload: StudioBriefPayload): string {
+function buildCreativePrompt(payload: StudioBriefPayload, creativeStyles: ReturnType<typeof getActiveCreativeStyles>, selectedGuide: ReturnType<typeof getStyleGuidesByIds>[number] | undefined): string {
   const settings = getAppSettings()
   const selectedAssets = getAssetsByIds(Array.isArray(payload.assetIds) ? payload.assetIds : [])
-  const creativeStyles = getActiveCreativeStyles()
   const shuffledCreativeStyles = shuffleArray(creativeStyles)
-  const legacyStyleGuideIds = Array.isArray(payload.styleGuideIds) ? payload.styleGuideIds : []
-  const selectedGuide = getStyleGuidesByIds(payload.styleGuideId ? [payload.styleGuideId] : legacyStyleGuideIds.slice(0, 1))[0]
   const styleGuideSection = selectedGuide
     ? `Guia de estilo aplicada: ${selectedGuide.name}${selectedGuide.brandName ? ` (${selectedGuide.brandName})` : ' (Global)'}: ${selectedGuide.content}`
     : 'Guia de estilo aplicada: ninguna.'
@@ -311,10 +310,20 @@ export async function reverseEngineerStyleGuide(files: File[], description: stri
   return text
 }
 
-export async function generateConceptSeeds(payload: StudioBriefPayload): Promise<StudioConceptSeed[]> {
+export async function generateConceptSeeds(payload: StudioBriefPayload, pausedStyleIds: number[] = []): Promise<StudioConceptSeed[]> {
   try {
+    const creativeStyles = availableStudioCreativeStyles(getActiveCreativeStyles(), pausedStyleIds)
+    const legacyStyleGuideIds = Array.isArray(payload.styleGuideIds) ? payload.styleGuideIds : []
+    const selectedGuide = getStyleGuidesByIds(payload.styleGuideId ? [payload.styleGuideId] : legacyStyleGuideIds.slice(0, 1))[0]
+    const hasGuide = Boolean(selectedGuide)
+    if (!hasGuide && (payload.creativeStyleId && pausedStyleIds.includes(payload.creativeStyleId))) {
+      throw createError({ statusCode: 409, statusMessage: 'El estilo fijado está pausado. Reactívalo o elige otro estilo.' })
+    }
+    if (!hasGuide && pausedStyleIds.length && !creativeStyles.length) {
+      throw createError({ statusCode: 409, statusMessage: 'No quedan estilos disponibles en esta campaña. Reactiva alguno antes de generar conceptos.' })
+    }
     const ai = getClient()
-    const activeCreativeStyleIds = new Set(getActiveCreativeStyles().map((style) => style.id))
+    const activeCreativeStyleIds = new Set(creativeStyles.map((style) => style.id))
 
     const variantPromptProperties = Object.fromEntries(payload.aspectRatios.map((ratio) => [ratio, {
       type: Type.STRING,
@@ -323,7 +332,7 @@ export async function generateConceptSeeds(payload: StudioBriefPayload): Promise
 
     const response = await ai.models.generateContent({
       model: conceptModel,
-      contents: buildCreativePrompt(payload),
+      contents: buildCreativePrompt(payload, creativeStyles, selectedGuide),
       config: {
         responseMimeType: 'application/json',
         responseSchema: {
@@ -369,7 +378,10 @@ export async function generateConceptSeeds(payload: StudioBriefPayload): Promise
       throw createError({ statusCode: 502, statusMessage: 'Gemini devolvio una respuesta de conceptos invalida.' })
     }
 
-    return parsed.map((seed) => normalizeCreativeStyleSelection(payload, seed, activeCreativeStyleIds))
+    if (!hasGuide && pausedStyleIds.length && parsed.some(seed => !payload.creativeStyleId && !activeCreativeStyleIds.has(seed.creativeStyleId!))) {
+      throw createError({ statusCode: 502, statusMessage: 'Gemini eligió un estilo no disponible en esta campaña. Intenta generar los conceptos nuevamente.' })
+    }
+    return parsed.map((seed) => normalizeCreativeStyleSelection(payload, seed, activeCreativeStyleIds, hasGuide))
   }
   catch (error) {
     logServerError('[gemini.concepts.failed]', error, {
