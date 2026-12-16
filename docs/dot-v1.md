@@ -1,6 +1,6 @@
 # Dot API v1
 
-Dot creates immutable Studio drafts and explicitly starts one initial preview batch. It cannot review, approve, finalize, regenerate, upload, publish, edit settings, access backups, list projects, read arbitrary projects, or download originals. Ordinary human Studio remains available.
+Dot creates ordinary editable Studio drafts and explicitly starts one initial preview batch. It cannot review, approve, finalize, regenerate, upload, publish, edit settings, access backups, list projects, read arbitrary projects, or download originals. Ordinary human Studio remains available.
 
 ## Required deployment boundary
 
@@ -95,12 +95,12 @@ Timestamps are UTC ISO 8601 or null (fractional seconds may be present). Counts 
 | `running` | Durable claim, work underway | null |
 | `ready` | All requested previews saved | null |
 | `partial` | Some previews saved, known shortfall | `preview_failed` |
-| `failed` | Known failure with no saved previews | `seed_failed` or `preview_failed` |
+| `failed` | No Dot previews: known failure, or a human started first | `seed_failed`, `preview_failed` or `human_started` |
 | `unknown` | Provider/persistence outcome uncertain; may contain previews | `outcome_unknown` |
 
 All except draft/running are terminal. Clients must inspect state even on HTTP 200. A running claim expires absolutely after 15 minutes and becomes permanently unknown on reconciliation/status access. Provider requests have bounded timeouts and one SDK attempt. Claim ID, state, and deadline fence persistence. There is no automatic provider retry, reclaim, refill, or replacement batch.
 
-Before claiming, start validates provider configuration, immutable brief and pinned originals, then snapshots verified bytes and metadata. An immediate SQLite transaction rechecks receipt, ownership, draft state, unchanged brief/metadata, absence of historical concepts, and quota before writing the receipt and claim. No provider call occurs before commit. One seed request is followed by at most two sequential image requests: one ratio, one 1K image per concept, preview mode, null approval, no rating. Both stages receive the exact pinned bytes and a fixed instruction to preserve product, presentation, labels, colors, and packaging without inventing variants. Active styles are queried without seeding. Each successful preview and count is committed atomically before the next image.
+Before claiming, start validates provider configuration, latest saved brief and selected originals (retaining original hash pins for unchanged selections), then snapshots verified bytes and metadata. An immediate SQLite transaction rechecks receipt, ownership, draft state, unchanged brief/metadata, absence of historical concepts, and quota before writing the receipt and claim. No provider call occurs before commit. One seed request is followed by at most two sequential image requests: one ratio, one 1K image per concept, preview mode, null approval, no rating. Both stages receive the exact pinned bytes and a fixed instruction to preserve product, presentation, labels, colors, and packaging without inventing variants. Active styles are queried without seeding. Each successful preview and count is committed atomically before the next image.
 
 Budget is **three claimed batches per calendar day in America/Guatemala**, across Dot. Running, ready, partial, failed, and unknown claims all count; no refunds. Replays cost zero. Missing provider configuration, failed preflight and exhausted budget create no start receipt and leave the draft/key reusable. A 429 includes `Retry-After` seconds until next local midnight.
 
@@ -108,7 +108,9 @@ Idempotency fingerprints hash method, canonical path and validated JSON, recursi
 
 ### Human handoff
 
-Open the returned relative `reviewPath` on the human HTTPS origin without attaching Dot credentials. Human project responses include nullable `dotState`; ordinary projects return null. Opening any Dot state never creates initial concepts, including after all previews have been discarded. Brief/style edits and ordinary initial/append/regeneration/pending-format paths remain permanently blocked by durable ownership, even with Dot disabled. Ready/partial allow explicit human review and finalization through the existing UI. Unknown allows inspection of saved work without another generation. Dot status and initial preview counts never change due to human review/finalization.
+Open the returned relative `reviewPath` on the human HTTPS origin without attaching Dot credentials. Human project responses include nullable `dotState`; ordinary projects return null. Opening or saving a Dot project never generates, including after previews have been discarded. Existing Dot projects automatically use the ordinary editable brief and human review/refine/retry/generate-more/finalize controls. Only a running Dot claim temporarily blocks mutations. Human generation on a draft reserves it as `failed / human_started` before the provider call; subsequent Dot starts return `already_started` without quota or receipt, even if human generation fails. Dot status and initial preview counts remain independent of later human work.
+
+Start uses the latest saved text, styles and asset selections. Unchanged selections retain their original pins; newly selected assets resolve current hashes and pass the same byte, metadata and brand validation. Brief and metadata are rechecked under the immediate claim. Dot requires plain mode, 4K Studio resolution (its previews still use 1K), one supported aspect ratio, one to four assets, and one or two concepts no greater than the originally authorized count. Incompatible edits fail preflight without spending; use ordinary human generation for other settings. A lower count becomes the initial batch target at claim. Saving never starts either workflow.
 
 ### Errors
 

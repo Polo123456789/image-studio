@@ -36,9 +36,6 @@ async function open(state: StudioDotState | null, discarded = false) {
 test.each(['draft', 'running', 'ready', 'partial', 'failed', 'unknown'] as StudioDotState[])('opening empty/discarded Dot %s never generates or retries', async state => {
   for (const discarded of [false, true]) {
     const { calls, editor, scope } = await open(state, discarded)
-    await editor.generateMoreConcepts()
-    await editor.regenerateVariant('missing')
-    await editor.generatePendingFormats('missing')
     expect(calls).toEqual([])
     expect(editor.pending.value).toBe(false)
     scope.stop()
@@ -47,5 +44,20 @@ test.each(['draft', 'running', 'ready', 'partial', 'failed', 'unknown'] as Studi
 test('ordinary empty project retains automatic initial generation', async () => {
   const { calls, scope } = await open(null)
   expect(calls).toContain('/api/studio/concepts')
+  scope.stop()
+})
+
+test('explicit human generation is available outside a running Dot batch', async () => {
+  for (const state of ['draft', 'ready', 'partial', 'failed', 'unknown'] as StudioDotState[]) {
+    const { calls, editor, scope } = await open(state)
+    await editor.generateMoreConcepts()
+    expect(calls).toContain('/api/studio/projects/campaign/concepts/append')
+    scope.stop()
+  }
+})
+test('running Dot blocks explicit human generation', async () => {
+  const { calls, editor, scope } = await open('running')
+  await editor.generateMoreConcepts()
+  expect(calls).toEqual([])
   scope.stop()
 })
