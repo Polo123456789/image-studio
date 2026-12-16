@@ -8,10 +8,6 @@
         <span class="text-text">{{ brief.projectName || 'Proyecto' }}</span>
       </nav>
 
-      <p v-if="dotState" role="status" class="mb-4 rounded-lg border border-border bg-surface p-4 text-sm text-text">
-        Campaña Dot · {{ dotLabels[dotState] }}. Revisa las referencias y la fidelidad del empaque antes de aprobar.
-        {{ dotState === 'running' ? 'Espera a que termine Dot para editar o generar.' : 'Brief editable. Abrir o guardar no genera imágenes. Puedes generar más explícitamente desde aquí.' }}
-      </p>
       <!-- Tabs -->
       <div class="mb-4 flex gap-1 rounded-lg border border-border bg-surface-2/50 p-1">
         <NuxtLink
@@ -237,7 +233,6 @@
 </template>
 
 <script setup lang="ts">
-const dotLabels = { draft: "Borrador", running: "En proceso", ready: "Previews listos", partial: "Previews parciales", failed: "Falló la generación", unknown: "Resultado incierto" }
 import AppButton from '~/components/base/AppButton.vue'
 import AppSelect from '~/components/base/AppSelect.vue'
 import StudioConceptCard from '~/components/studio/StudioConceptCard.vue'
