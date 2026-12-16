@@ -1,3 +1,4 @@
+import { studioResolutions, type StudioResolution } from '../../../shared/utils/studio-generation'
 import { createHash } from 'node:crypto'
 
 export const dotPrincipal = 'dot-owner'
@@ -8,7 +9,7 @@ export const ratios = ['1:1', '4:5', '3:4', '16:9', '9:16', '21:9']
 export type DotState = 'draft' | 'running' | 'ready' | 'partial' | 'failed' | 'unknown'
 export interface Pin { id: number, hash: string }
 export interface CampaignInput {
-  brief: { projectName: string, goal: string, plainBrief: string, brandId: number | null, mediaChannels: string[], aspectRatios: string[], conceptCount: number }
+  brief: { projectName: string, goal: string, plainBrief: string, brandId: number | null, mediaChannels: string[], aspectRatios: string[], conceptCount: number, resolution?: StudioResolution }
   assets: Pin[]
 }
 export class DotError extends Error {
@@ -30,7 +31,9 @@ function choices(value: unknown, allowed: string[], min: number, max: number): s
 export function validateCampaign(value: unknown): CampaignInput {
   exact(value, ['brief', 'assets'])
   const b = value.brief
-  exact(b, ['projectName', 'goal', 'plainBrief', 'brandId', 'mediaChannels', 'aspectRatios', 'conceptCount'])
+  const hasResolution = !!b && Object.prototype.hasOwnProperty.call(b, 'resolution')
+  exact(b, ['projectName', 'goal', 'plainBrief', 'brandId', 'mediaChannels', 'aspectRatios', 'conceptCount', ...(hasResolution ? ['resolution'] : [])])
+  if (hasResolution && (typeof b.resolution !== 'string' || !studioResolutions.some(resolution => resolution === b.resolution))) fail()
   if (b.brandId !== null && !positive(b.brandId)) fail()
   if (b.conceptCount !== 1 && b.conceptCount !== 2) fail()
   if (!Array.isArray(value.assets) || value.assets.length < 1 || value.assets.length > 4) fail()
@@ -41,7 +44,8 @@ export function validateCampaign(value: unknown): CampaignInput {
   })
   if (new Set(pins.map(p => p.id)).size !== pins.length) fail()
   return { brief: { projectName: text(b.projectName, 120), goal: text(b.goal, 200), plainBrief: text(b.plainBrief, 6000), brandId: b.brandId as number | null,
-    mediaChannels: choices(b.mediaChannels, channels, 1, 4), aspectRatios: choices(b.aspectRatios, ratios, 1, 1), conceptCount: b.conceptCount }, assets: pins }
+    mediaChannels: choices(b.mediaChannels, channels, 1, 4), aspectRatios: choices(b.aspectRatios, ratios, 1, 1), conceptCount: b.conceptCount,
+    ...(hasResolution ? { resolution: b.resolution as StudioResolution } : {}) }, assets: pins }
 }
 export function canonical(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`

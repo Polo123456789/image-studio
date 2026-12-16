@@ -232,6 +232,7 @@
 </template>
 
 <script setup lang="ts">
+import { studioResolutions } from '#shared/utils/studio-generation'
 import type { AssetRecord, AssetsResponse } from '../../../../shared/types/assets'
 import type { BrandOption } from '../../../../shared/types/brands'
 import type { CreativeStylesResponse } from '../../../../shared/types/creative-styles'
@@ -259,7 +260,6 @@ import {
   studioConceptCounts,
   studioGoals,
   studioMediaChannels,
-  studioResolutions,
   summarizeStudioBrief
 } from '~/utils/studio-brief'
 

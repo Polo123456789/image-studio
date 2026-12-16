@@ -462,7 +462,7 @@ export async function generateFinalImage(prompt: string, aspectRatio: string, re
     })
   }
 
-  if (policy) { policy.assertActive(); if (resolution !== '1K' || referenceImageUrl) throw new Error('Invalid preview policy') }
+  if (policy) { policy.assertActive(); if (resolution !== policy.generation.resolution || referenceImageUrl) throw new Error('Invalid preview policy') }
   const response = await requestImage(policy ? [getAppSettings().imageGeneratorPrompt, fidelityInstruction, ...policy.snapshots.map(s => JSON.stringify(s.asset)), prompt].join('\n') : buildImagePrompt(prompt, assetIds))
 
   if (!policy) console.info('[gemini.final.response]', JSON.stringify(summarizeGenerateContentResponse(response), null, 2))

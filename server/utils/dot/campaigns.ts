@@ -1,3 +1,4 @@
+import { getStudioExplorationSettings } from '../../../shared/utils/studio-generation'
 import { randomUUID } from 'node:crypto'
 import { getSqliteConnection } from '../../db/client'
 import { normalizeStudioBriefPayload, serializeStudioBrief, parseStoredStudioBrief } from '../studio/briefs'
@@ -64,7 +65,7 @@ function unchanged(snapshots: Snapshot[]) {
   if (snapshots.some(s => assetMetadata(s.asset.id) !== s.metadata)) fail(409, 'asset_changed', 'El archivo seleccionado cambió.')
 }
 function normalized(input: CampaignInput, name: string) {
-  return normalizeStudioBriefPayload({ ...input.brief, brand: name, briefMode: 'plain', resolution: '4K alta calidad', assetIds: input.assets.map(p => p.id),
+  return normalizeStudioBriefPayload({ ...input.brief, brand: name, briefMode: 'plain', assetIds: input.assets.map(p => p.id),
     audienceAction: '', keyMessage: '', additionalContext: '', styleGuideId: null, styleGuideIds: [], styleGuideNotes: '', creativeStyleId: null })
 }
 export async function createCampaign(input: CampaignInput, key: string, hash: string) {
@@ -108,9 +109,9 @@ export async function startCampaign(slug: string, key: string, hash: string, exe
   const pins = (brief.assetIds ?? []).map(id => originalPins.find(pin => pin.id === id) ?? { id, hash: assetRow(id)?.hash ?? '' })
   // Human edits remain ordinary Studio settings. Dot requires a compatible bounded batch.
   validateCampaign({ brief: { projectName: brief.projectName, goal: brief.goal, plainBrief: brief.plainBrief,
-    brandId: brief.brandId, mediaChannels: brief.mediaChannels, aspectRatios: brief.aspectRatios, conceptCount: brief.conceptCount }, assets: pins })
-  if (brief.briefMode !== 'plain' || brief.resolution !== '4K alta calidad' || brief.conceptCount > original.requested_concepts)
-    fail(409, 'campaign_locked', 'Dot requiere brief plano, resolución 4K, un formato y como máximo la cantidad inicial de conceptos.')
+    brandId: brief.brandId, mediaChannels: brief.mediaChannels, aspectRatios: brief.aspectRatios, conceptCount: brief.conceptCount, resolution: brief.resolution }, assets: pins })
+  if (brief.briefMode !== 'plain' || brief.conceptCount > original.requested_concepts)
+    fail(409, 'campaign_locked', 'Dot requiere brief plano, una resolución de Studio, un formato y como máximo la cantidad inicial de conceptos.')
   const refs = await snapshots(pins, brief.brandId)
   const release = acquireApplicationRequest()
   try {
@@ -139,7 +140,8 @@ export async function startCampaign(slug: string, key: string, hash: string, exe
       const current = owned(slug)
       if (current.claim_id !== claim || current.state !== 'running' || Date.now() >= Date.parse(expires)) throw new Error('Claim expired')
     }
-    const policy: DotExecutionPolicy = { snapshots: refs, signal, assertActive }
+    const generation = Object.freeze(getStudioExplorationSettings(brief.resolution))
+    const policy: DotExecutionPolicy = { snapshots: refs, signal, assertActive, generation }
     let stage: 'seed' | 'preview' | 'save' = 'seed'
     try {
       assertActive()
@@ -151,7 +153,7 @@ export async function startCampaign(slug: string, key: string, hash: string, exe
         const concept = await execution.concept(brief, seed, policy)
         stage = 'save'
         const variants = concept.formats.flatMap(f => f.variants)
-        if (concept.approvedAt !== null || concept.formats.length !== 1 || variants.length !== 1 || variants[0]?.mode !== 'preview' || variants[0]?.reviewRating || variants[0]?.reviewExcluded) throw new Error('Invalid preview result')
+        if (concept.approvedAt !== null || concept.formats.length !== 1 || variants.length !== 1 || variants[0]?.mode !== generation.mode || variants[0]?.reviewRating || variants[0]?.reviewExcluded) throw new Error('Invalid preview result')
         immediate(() => {
           assertActive()
           // Nested Drizzle transaction is a savepoint on this same connection.

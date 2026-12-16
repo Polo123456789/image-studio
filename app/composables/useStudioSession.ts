@@ -1,3 +1,4 @@
+import { defaultStudioResolution } from '#shared/utils/studio-generation'
 import type { StudioRegenerationTask } from '../utils/studio-regenerations'
 import type { StudioBriefPayload, StudioConcept, StudioConfirmedReviewRatings, StudioProject, StudioPausedCreativeStyle } from '../../shared/types/studio'
 import { studioReviewKey } from '../utils/studio-review'
@@ -16,7 +17,7 @@ const defaultBrief = (): StudioBriefPayload => ({
   styleGuideId: null,
   styleGuideNotes: '',
   creativeStyleId: null,
-  resolution: '1K rapido',
+  resolution: defaultStudioResolution,
   conceptCount: 3,
   mediaChannels: ['Google Ads', 'Instagram Stories'],
   aspectRatios: ['1:1', '9:16']

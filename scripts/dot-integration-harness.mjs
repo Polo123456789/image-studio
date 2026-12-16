@@ -15,6 +15,7 @@ Object.assign(globalThis, { createError: input => Object.assign(new Error(input.
 const jiti = createJiti(import.meta.url, { interopDefault: true })
 const { getSqliteConnection } = jiti('../server/db/client.ts')
 const { validateCampaign, fingerprint, budgetClock, DotError } = jiti('../server/utils/dot/contract.ts')
+const { getStudioExplorationSettings, studioResolutions } = jiti('../shared/utils/studio-generation.ts')
 const campaigns = jiti('../server/utils/dot/campaigns.ts')
 const assets = jiti('../server/utils/dot/assets.ts')
 const guards = jiti('../server/utils/dot/guards.ts')
@@ -29,7 +30,7 @@ const root = process.env.IMAGE_STUDIO_UPLOADS_ROOT
 await mkdir(join(root, 'assets'), { recursive: true })
 await writeFile(join(root, 'assets', 'reference.png'), bytes)
 sqlite.prepare("INSERT INTO assets (name,original_file_name,file_path,mime_type,file_size,hash,created_at,updated_at) VALUES ('Producto','producto.png','/uploads/assets/reference.png','image/png',?,?,1,1)").run(bytes.length, hash)
-const input = validateCampaign({ brief: { projectName: 'Campaña de diciembre', goal: 'Ventas', plainBrief: 'Empaque exacto.', brandId: null, mediaChannels: ['Instagram Feed'], aspectRatios: ['4:5'], conceptCount: 2 }, assets: [{ id: 1, hash }] })
+const input = validateCampaign({ brief: { projectName: 'Campaña de diciembre', goal: 'Ventas', plainBrief: 'Empaque exacto.', brandId: null, mediaChannels: ['Instagram Feed'], aspectRatios: ['4:5'], conceptCount: 2, resolution: '4K alta calidad' }, assets: [{ id: 1, hash }] })
 const createHashFor = value => fingerprint('POST', '/api/dot/v1/campaigns', value)
 const startHash = slug => fingerprint('POST', `/api/dot/v1/campaigns/${slug}/start`, {})
 async function create(name = 'Campaña de diciembre') {
@@ -42,19 +43,44 @@ const fake = {
   configured: () => true,
   seeds: async (brief, policy) => {
     seedCalls++; assert.equal(policy.snapshots.length, 1); assert.equal(createHash('sha256').update(Buffer.from(policy.snapshots[0].inlineData.data, 'base64')).digest('hex'), policy.snapshots[0].asset.hash)
-    assert.equal(brief.resolution, '4K alta calidad'); assert.equal(brief.styleGuideId, null)
+    assert.equal(brief.styleGuideId, null)
     return Array.from({ length: brief.conceptCount }, () => ({ title: 'Concepto', subtitle: 'Producto', rationale: 'Ventas', variantPrompts: { '4:5': 'Empaque exacto' } }))
   },
   concept: async (brief, seed, policy) => {
     policy.assertActive(); imageCalls++
     assert.equal(createHash('sha256').update(Buffer.from(policy.snapshots[0].inlineData.data, 'base64')).digest('hex'), policy.snapshots[0].asset.hash)
     const id = `concept-${randomUUID()}`, image = await storeStudioImage(bytes)
-    const variant = createGeneratedVariant(id, '4:5', 1, 'preview', seed.variantPrompts['4:5'], image, '1K')
+    const generation = getStudioExplorationSettings(brief.resolution)
+    assert.deepEqual(policy.generation, generation)
+    const variant = createGeneratedVariant(id, '4:5', 1, generation.mode, seed.variantPrompts['4:5'], image, generation.resolution)
     return { id, title: seed.title, subtitle: seed.subtitle, rationale: seed.rationale, creativeStyleId: null, creativeStyleName: null, selectedRatio: '4:5', approvedAt: null,
       formats: [{ ratio: '4:5', isPreviewSource: false, promptDraft: variant.prompt, generationError: null, variants: [variant], activeVariantId: variant.id }] }
   }
 }
 // Validation and canonical receipt semantics.
+for (const resolution of studioResolutions) {
+  assert.equal(validateCampaign({ ...input, brief: { ...input.brief, resolution } }).brief.resolution, resolution)
+}
+for (const resolution of [null, undefined, '', '1K', '2K', '4K', ' 1K rapido', '1K rapido ', '1k rapido', '2K estándar', 1, {}, []]) {
+  assert.throws(() => validateCampaign({ ...input, brief: { ...input.brief, resolution } }))
+}
+const legacyInput = structuredClone(input); delete legacyInput.brief.resolution
+assert.deepEqual(validateCampaign(legacyInput), legacyInput)
+assert.equal(Object.hasOwn(validateCampaign(legacyInput).brief, 'resolution'), false)
+assert.equal(createHashFor(validateCampaign(legacyInput)), createHashFor(legacyInput))
+const legacyKey = randomUUID(), legacyFingerprint = createHashFor(legacyInput)
+const legacyCreated = await campaigns.createCampaign(legacyInput, legacyKey, legacyFingerprint)
+assert.equal(repo.getStudioProjectBySlug(legacyCreated.body.slug).brief.resolution, '1K rapido')
+// Model an existing pre-change receipt and stored 4K draft, without migrating it.
+const legacyBrief = { ...repo.getStudioProjectBySlug(legacyCreated.body.slug).brief, resolution: '4K alta calidad' }
+repo.updateStudioProjectBrief(legacyCreated.body.slug, legacyBrief)
+assert.equal((await campaigns.createCampaign(validateCampaign(legacyInput), legacyKey, legacyFingerprint)).body.slug, legacyCreated.body.slug)
+assert.equal(repo.getStudioProjectBySlug(legacyCreated.body.slug).brief.resolution, '4K alta calidad')
+for (const resolution of studioResolutions) {
+  const explicit = validateCampaign({ ...legacyInput, brief: { ...legacyInput.brief, resolution } })
+  await assert.rejects(campaigns.createCampaign(explicit, legacyKey, createHashFor(explicit)), e => e.code === 'idempotency_conflict')
+}
+
 assert.throws(() => validateCampaign({ ...input, start: true }))
 assert.throws(() => validateCampaign({ ...input, assets: [...input.assets, ...input.assets] }))
 assert.throws(() => validateCampaign({ ...input, brief: { ...input.brief, conceptCount: '2' } }))
@@ -63,9 +89,14 @@ assert.equal(budgetClock(new Date('2026-12-17T06:00:00Z')).day, '2026-12-17')
 const key = randomUUID(), fp = createHashFor(input)
 const pair = await Promise.all([campaigns.createCampaign(input, key, fp), campaigns.createCampaign(input, key, fp)])
 assert.equal(pair[0].body.slug, pair[1].body.slug)
-assert.equal(sqlite.prepare('SELECT count(*) AS n FROM studio_projects').get().n, 1)
+assert.equal(sqlite.prepare('SELECT count(*) AS n FROM studio_projects').get().n, 2)
 await assert.rejects(campaigns.createCampaign(input, key, 'different'), e => e.code === 'idempotency_conflict')
 assert.equal(seedCalls + imageCalls, 0)
+for (const resolution of studioResolutions) {
+  const explicit = validateCampaign({ ...input, brief: { ...input.brief, resolution } })
+  const created = await campaigns.createCampaign(explicit, randomUUID(), createHashFor(explicit))
+  assert.equal(repo.getStudioProjectBySlug(created.body.slug).brief.resolution, resolution)
+}
 assert.equal(assets.catalog(new URLSearchParams('q=PRODUCTO&limit=1')).assets.length, 1)
 assert.equal(assets.catalog(new URLSearchParams('q=%25')).assets.length, 0)
 const thumb = await assets.thumbnail(input.assets[0]); const info = await sharp(thumb).metadata()
@@ -126,13 +157,14 @@ repo.reviewStudioVariant(slug, { conceptId: preview.id, ratio: '4:5', variantId:
 clearBudget()
 const editable = await create('Editable')
 const replacement = await fixtureAsset('Replacement', await sharp(bytes).png({ compressionLevel: 0 }).toBuffer())
-const edited = { ...repo.getStudioProjectBySlug(editable).brief, plainBrief: 'Nuevo enfoque humano.', assetIds: [replacement.id] }
+const edited = { ...repo.getStudioProjectBySlug(editable).brief, resolution: '2K estandar', plainBrief: 'Nuevo enfoque humano.', assetIds: [replacement.id] }
 const beforeEditCalls = seedCalls + imageCalls
 repo.updateStudioProjectBrief(editable, edited)
 repo.getStudioProjectBySlug(editable)
 assert.equal(seedCalls + imageCalls, beforeEditCalls)
 const editKey = randomUUID()
 await campaigns.startCampaign(editable, editKey, startHash(editable), { ...fake, seeds: async (brief, policy) => {
+  assert.equal(brief.resolution, '2K estandar')
   assert.equal(brief.plainBrief, edited.plainBrief)
   assert.deepEqual(brief.assetIds, [replacement.id])
   assert.equal(policy.snapshots[0].asset.id, replacement.id)
@@ -211,6 +243,26 @@ const lateResult = await campaigns.startCampaign(late, randomUUID(), startHash(l
 assert.equal(lateResult.body.state, 'unknown'); assert.equal(lateResult.body.previewCount, 0)
 assert.equal(sqlite.prepare('SELECT count(*) AS n FROM studio_concepts WHERE project_id=(SELECT id FROM studio_projects WHERE slug=?)').get(late).n, 0)
 
+clearBudget()
+assert.equal((await campaigns.startCampaign(legacyCreated.body.slug, randomUUID(), startHash(legacyCreated.body.slug), fake)).body.state, 'ready')
+assert.equal(repo.getStudioProjectBySlug(legacyCreated.body.slug).brief.resolution, '4K alta calidad')
+
+// Dot refuses provider results that grant approval, rate a variant, or change mode.
+for (const [name, mutate] of [
+  ['Approved', concept => { concept.approvedAt = new Date().toISOString() }],
+  ['Rated', concept => { concept.formats[0].variants[0].reviewRating = 'good' }],
+  ['Wrong mode', concept => { concept.formats[0].variants[0].mode = 'final' }]
+]) {
+  clearBudget()
+  const rejected = await create(name)
+  const result = await campaigns.startCampaign(rejected, randomUUID(), startHash(rejected), { ...fake, concept: async (...args) => {
+    const concept = await fake.concept(...args); mutate(concept); return concept
+  } })
+  assert.equal(result.body.state, 'unknown')
+  assert.equal(result.body.previewCount, 0)
+  assert.equal(repo.getStudioProjectBySlug(rejected).concepts.length, 0)
+}
+
 // Independent Node processes share no JavaScript mutex or application connection.
 async function race(slugs, keys) {
   const calls = join(root, `calls-${randomUUID()}.txt`)
@@ -284,6 +336,46 @@ try {
   assert.equal(finalized.concept.formats[0].variants[0].mode, 'final')
   assert.equal(campaigns.campaignStatus(actual).previewCount, 2)
   assert.equal(transportRequests.at(-1).generationConfig.imageConfig.imageSize, '4K')
+  // Real generation and SDK mapping with fake transport for every supported target.
+  for (const resolution of studioResolutions) {
+    clearBudget(); transportRequests.length = 0
+    const target = await create(`Target ${resolution}`)
+    const saved = { ...repo.getStudioProjectBySlug(target).brief, resolution }
+    repo.updateStudioProjectBrief(target, saved)
+    const generated = await campaigns.startCampaign(target, randomUUID(), startHash(target), {
+      configured: () => true,
+      seeds: async (brief, policy) => {
+        assert.equal(brief.resolution, resolution)
+        // A later save must not alter the claimed generation settings.
+        sqlite.prepare('UPDATE studio_projects SET brief=? WHERE slug=?').run(JSON.stringify({ ...saved, resolution: '4K alta calidad' }), target)
+        return seeds
+      },
+      concept: jiti('../server/utils/studio-generation.ts').createGeneratedConcept
+    })
+    assert.equal(generated.body.state, 'ready')
+    assert.equal(transportRequests.length, 2)
+    const expected = getStudioExplorationSettings(resolution)
+    const imageSize = resolution === '2K estandar' ? '2K' : '1K'
+    assert.ok(transportRequests.every(r => r.generationConfig.imageConfig.imageSize === imageSize))
+    for (const concept of repo.getStudioProjectBySlug(target).concepts) {
+      assert.equal(concept.approvedAt, null)
+      assert.equal(concept.formats.length, 1)
+      for (const variant of concept.formats[0].variants) {
+        assert.equal(variant.mode, expected.mode)
+        assert.equal(variant.reviewRating, null)
+      }
+    }
+  }
+  // Mismatched actual requests and shared-helper modes fail before fake transport.
+  const generation = getStudioExplorationSettings('2K estandar')
+  const policy = { snapshots: [], signal: AbortSignal.timeout(5000), assertActive() {}, generation }
+  const beforeMismatch = transportRequests.length
+  await assert.rejects(jiti('../server/utils/gemini.ts').generateFinalImage('Prompt', '4:5', '1K', [], undefined, policy), /Invalid preview policy/)
+  await assert.rejects(jiti('../server/utils/studio-generation.ts').createGeneratedConcept(
+    { ...legacyBrief, resolution: '2K estandar' }, seeds[0], { ...policy, generation: { ...generation, mode: 'preview' } }
+  ), /Invalid preview policy/)
+  assert.equal(transportRequests.length, beforeMismatch)
+  clearBudget()
   transportFailure = true; transportRequests.length = 0
   const unavailable = await create('No SDK retries')
   assert.equal((await campaigns.startCampaign(unavailable, randomUUID(), startHash(unavailable))).body.state, 'unknown')

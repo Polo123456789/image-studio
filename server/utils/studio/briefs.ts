@@ -1,3 +1,4 @@
+import { defaultStudioResolution } from '../../../shared/utils/studio-generation'
 import type {
   StudioBriefMode,
   StudioBriefPayload,
@@ -105,7 +106,7 @@ export function normalizeStudioBriefPayload(value: unknown): StudioBriefPayload 
     styleGuideIds: asNumberArray(value.styleGuideIds),
     styleGuideNotes: asOptionalString(value.styleGuideNotes)?.trim(),
     creativeStyleId: value.creativeStyleId === null ? null : asNullableNumber(value.creativeStyleId),
-    resolution: asString(value.resolution).trim() || '1K rapido',
+    resolution: asString(value.resolution).trim() || defaultStudioResolution,
     conceptCount,
     mediaChannels,
     aspectRatios

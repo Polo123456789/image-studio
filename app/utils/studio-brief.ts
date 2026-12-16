@@ -1,3 +1,4 @@
+import { defaultStudioResolution } from '#shared/utils/studio-generation'
 import type { StudioBriefMode, StudioBriefPayload } from '../../shared/types/studio'
 
 export const studioGoals = [
@@ -20,7 +21,6 @@ export const studioMediaChannels = [
 ]
 
 export const studioAspectRatios = ['1:1', '4:5', '3:4', '16:9', '9:16', '21:9']
-export const studioResolutions = ['1K rapido', '2K estandar', '4K alta calidad']
 export const studioConceptCounts = [2, 3, 4, 6]
 export const defaultStudioMediaChannels = ['Google Ads', 'Instagram Stories']
 export const defaultStudioAspectRatios = ['1:1', '9:16']
@@ -56,7 +56,7 @@ export function createStudioBriefFormState(): StudioBriefFormState {
     additionalContext: '',
     styleGuideNotes: '',
     creativeStyleId: null,
-    resolution: '1K rapido',
+    resolution: defaultStudioResolution,
     conceptCount: 3
   }
 }
