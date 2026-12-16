@@ -1,3 +1,4 @@
+import type { DotExecutionPolicy } from './dot/policy'
 import { randomUUID } from 'node:crypto'
 
 import type {
@@ -22,9 +23,10 @@ export async function generateStoredFinalImage(
   aspectRatio: string,
   resolution: string,
   assetIds: number[] = [],
-  referenceImageUrl?: string
+  referenceImageUrl?: string,
+  policy?: DotExecutionPolicy
 ) {
-  const generated = await generateFinalImage(prompt, aspectRatio, resolution, assetIds, referenceImageUrl)
+  const generated = await generateFinalImage(prompt, aspectRatio, resolution, assetIds, referenceImageUrl, policy)
   return storeStudioImage(generated.data)
 }
 
@@ -34,15 +36,17 @@ export async function generateStoredFinalImageResult(
   resolution: string,
   assetIds: number[] = [],
   context: Record<string, string> = {},
-  referenceImageUrl?: string
+  referenceImageUrl?: string,
+  policy?: DotExecutionPolicy
 ): Promise<StoredImageGenerationResult> {
   try {
     return {
-      image: await generateStoredFinalImage(prompt, aspectRatio, resolution, assetIds, referenceImageUrl),
+      image: await generateStoredFinalImage(prompt, aspectRatio, resolution, assetIds, referenceImageUrl, policy),
       generationError: null
     }
   }
   catch (error) {
+    if (policy) throw error
     const generationError = getStudioGenerationErrorMessage(error)
 
     logServerError('[studio.image.generation.failed]', error, {
@@ -58,8 +62,9 @@ export async function generateStoredFinalImageResult(
   }
 }
 
-export async function createGeneratedConcept(brief: StudioBriefPayload, seed: StudioConceptSeed): Promise<StudioConcept> {
+export async function createGeneratedConcept(brief: StudioBriefPayload, seed: StudioConceptSeed, policy?: DotExecutionPolicy): Promise<StudioConcept> {
   const generation = getStudioExplorationSettings(brief.resolution)
+  if (policy && (generation.mode !== 'preview' || generation.resolution !== '1K' || brief.aspectRatios.length !== 1)) throw new Error('Invalid preview policy')
   const conceptId = `concept-${randomUUID()}`
   const sourceRatio = brief.aspectRatios[0] || '1:1'
   const formats: StudioConceptFormat[] = brief.aspectRatios.map((ratio) => ({
@@ -80,7 +85,8 @@ export async function createGeneratedConcept(brief: StudioBriefPayload, seed: St
       firstFormat.ratio,
       generation.resolution,
       brief.assetIds ?? [],
-      { conceptId, operation: 'initial-concept' }
+      { conceptId, operation: 'initial-concept' },
+      undefined, policy
     )
 
     if (result.image) {

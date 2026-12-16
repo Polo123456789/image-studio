@@ -22,7 +22,7 @@
       <button
         type="button"
         class="hidden rounded border border-danger/40 bg-danger/10 px-3 py-1.5 lg:block text-xs font-medium text-danger transition hover:border-danger hover:bg-danger/20"
-        :disabled="generationBusy"
+        :disabled="(!!dotState && !['ready', 'partial'].includes(dotState)) || generationBusy"
         @click="$emit('discard', concept.id)"
       >
         Descartar concepto
@@ -82,7 +82,7 @@
               <button
                 type="button"
                 class="mt-5 rounded-lg border border-danger/40 bg-danger/10 px-4 py-2.5 text-xs font-medium text-danger transition hover:border-danger hover:bg-danger/20"
-                :disabled="generationBusy"
+                :disabled="!!dotState || generationBusy"
                 @click="$emit('regenerate', concept.id)"
               >
                 {{ usesPreview ? 'Generar preview 1K' : 'Regenerar imagen' }}
@@ -109,7 +109,7 @@
             <button
               type="button"
               class="shrink-0 rounded border border-danger/40 px-3 py-2 text-xs font-medium text-danger transition hover:border-danger hover:bg-danger/10 disabled:opacity-50"
-              :disabled="generationBusy"
+              :disabled="!!dotState || generationBusy"
               @click="$emit('regenerate', concept.id)"
             >
               {{ finalizing ? 'Generando 4K...' : loadingVariant ? 'Regenerando...' : usesPreview ? 'Regenerar preview 1K' : 'Regenerar imagen' }}
@@ -159,7 +159,7 @@
       <div class="flex h-full flex-col">
         <button type="button" class="flex w-full items-center justify-between border-b border-border px-5 py-3 text-sm lg:hidden" :aria-expanded="mobileDetails" :aria-controls="`details-${concept.id}`" @click="mobileDetails = !mobileDetails">Prompt, versiones y detalles <span aria-hidden="true">{{ mobileDetails ? '−' : '+' }}</span></button>
         <div :id="`details-${concept.id}`" :class="mobileDetails ? '' : 'hidden lg:block'">
-        <button type="button" class="m-4 rounded-lg border border-danger/40 px-3 text-sm text-danger lg:hidden" :disabled="generationBusy" @click="$emit('discard', concept.id)">Descartar concepto</button>
+        <button type="button" class="m-4 rounded-lg border border-danger/40 px-3 text-sm text-danger lg:hidden" :disabled="(!!dotState && !['ready', 'partial'].includes(dotState)) || generationBusy" @click="$emit('discard', concept.id)">Descartar concepto</button>
         <div class="border-b border-border px-5 py-5">
           <p class="text-sm leading-6 text-text-muted">{{ concept.subtitle }}</p>
           <p class="mt-2 text-sm leading-6 text-text-muted/70">{{ concept.rationale }}</p>
@@ -176,13 +176,13 @@
               <button
                 v-if="concept.creativeStyleId"
                 type="button"
-                :disabled="stylePaused || stylePauseSaving"
+                :disabled="!!dotState || stylePaused || stylePauseSaving"
                 class="rounded border border-accent/30 bg-accent/8 px-3 py-1.5 text-xs font-medium text-accent transition hover:border-accent hover:bg-accent/15 disabled:opacity-40"
                 @click="$emit('use-style', concept.id)"
               >
                 Usar este estilo después
               </button>
-              <button type="button" :disabled="stylePauseSaving" class="inline-flex items-center gap-1.5 rounded border border-border bg-surface px-3 py-1.5 text-xs font-medium text-text-muted transition hover:border-accent hover:text-text disabled:opacity-40" @click="emit('pause-style', concept.creativeStyleId, !stylePaused)">
+              <button type="button" :disabled="!!dotState || stylePauseSaving" class="inline-flex items-center gap-1.5 rounded border border-border bg-surface px-3 py-1.5 text-xs font-medium text-text-muted transition hover:border-accent hover:text-text disabled:opacity-40" @click="emit('pause-style', concept.creativeStyleId, !stylePaused)">
                 <svg v-if="stylePaused" aria-hidden="true" class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m8 5 11 7-11 7z" /></svg>
                 <svg v-else aria-hidden="true" class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 5v14M16 5v14" /></svg>
                 {{ stylePaused ? 'Reactivar estilo' : 'Pausar estilo' }}
@@ -202,7 +202,7 @@
             <button
               type="button"
               class="mt-3 w-full rounded-lg bg-[#ff8a00] px-4 py-3 text-sm font-medium text-white transition hover:opacity-90 disabled:opacity-50"
-              :disabled="generationBusy"
+              :disabled="!!dotState || generationBusy"
               @click="$emit('generate-pending-formats', concept.id)"
             >
               {{ loadingPendingFormats ? 'Generando formatos...' : usesPreview ? 'Generar previews pendientes' : 'Generar formatos pendientes' }}
@@ -238,7 +238,7 @@
             <p v-if="previewNeedsRegeneration" class="text-xs leading-5 text-text-muted">
               El prompt cambio. Genera un nuevo preview antes de aprobarlo.
             </p>
-            <AppButton type="button" :disabled="generationBusy || previewNeedsRegeneration" @click="$emit('finalize', concept.id)">
+            <AppButton type="button" :disabled="(!!dotState && !['ready', 'partial'].includes(dotState)) || generationBusy || previewNeedsRegeneration" @click="$emit('finalize', concept.id)">
               {{ finalizing ? 'Generando 4K...' : 'Aprobar y generar 4K' }}
             </AppButton>
           </section>
@@ -250,7 +250,7 @@
               <button
                 type="button"
                 class="rounded border border-accent/30 bg-accent/8 px-3 py-1.5 text-xs font-medium text-accent transition hover:border-accent hover:bg-accent/15 disabled:opacity-50"
-                :disabled="generationBusy"
+                :disabled="!!dotState || generationBusy"
                 @click="$emit('open-prompt', concept.id)"
               >
                 Editar prompt
@@ -271,7 +271,7 @@
                   <button
                     type="button"
                     class="rounded-l bg-accent px-4 py-2.5 text-sm font-medium text-bg transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
-                    :disabled="generationBusy || !selectedFormat"
+                    :disabled="!!dotState || generationBusy || !selectedFormat"
                     @click="$emit('regenerate', concept.id)"
                   >
                     {{ regenerationLabel }}
@@ -283,7 +283,7 @@
                     aria-label="Generar en otro tamaño"
                     :aria-expanded="sizeMenuOpen"
                     :aria-controls="`size-options-${concept.id}`"
-                    :disabled="generationBusy || !activeVariant?.imageUrl"
+                    :disabled="!!dotState || generationBusy || !activeVariant?.imageUrl"
                     @click="sizeMenuOpen = !sizeMenuOpen"
                   >
                     <svg width="14" height="14" viewBox="0 0 20 20" fill="none" aria-hidden="true">
@@ -305,7 +305,7 @@
                     type="button"
                     class="flex w-full items-center justify-between rounded px-3 py-2.5 text-left text-sm text-text transition hover:bg-surface focus-visible:bg-surface"
                     @click="regenerateAtSize(size)"
-                  >
+                   :disabled="!!dotState">
                     <span>Generar en {{ size }}</span>
                     <span class="font-mono text-xs text-text-muted">{{ size }}</span>
                   </button>
@@ -314,7 +314,7 @@
               <button
                 type="button"
                 class="text-xs text-text-muted transition hover:text-text disabled:opacity-40"
-                :disabled="generationBusy"
+                :disabled="!!dotState || generationBusy"
                 @click="$emit('reset-prompt', concept.id)"
               >
                 Restaurar original
@@ -393,6 +393,7 @@ const emit = defineEmits<{
 }>()
 
 const props = defineProps<{
+  dotState?: import('../../../shared/types/studio').StudioDotState | null
   stylePaused: boolean
   stylePauseSaving: boolean
   styleGoodImageCount: number
@@ -433,7 +434,7 @@ function closeSizeMenu(restoreFocus = false) {
 }
 
 function regenerateAtSize(size: '1K' | '2K' | '4K') {
-  if (props.generationBusy || !availableSizes.value.includes(size)) return
+  if (props.dotState || props.generationBusy || !availableSizes.value.includes(size)) return
   closeSizeMenu(true)
   emit('regenerate', props.concept.id, size)
 }

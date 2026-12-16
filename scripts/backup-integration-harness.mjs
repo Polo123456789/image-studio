@@ -60,9 +60,13 @@ const projectName = restoredSqlite.prepare('select project_name from studio_proj
 const reviewExcluded = restoredSqlite.prepare('select review_excluded from studio_variants where id = 1').pluck().get()
 const reviewRating = restoredSqlite.prepare('select review_rating from studio_variants where id = 1').pluck().get()
 const pausedStyleCount = restoredSqlite.prepare('select count(*) from studio_project_style_pauses').pluck().get()
+const dotState = restoredSqlite.prepare('select state from dot_campaigns where project_id=1').pluck().get() ?? null
+const dotBudgetDay = restoredSqlite.prepare('select budget_day from dot_campaigns where project_id=1').pluck().get() ?? null
+const dotReceiptCount = restoredSqlite.prepare('select count(*) from dot_requests').pluck().get()
 restoredSqlite.close()
 
 const result = JSON.stringify({
+  dotState, dotReceiptCount, dotBudgetDay,
   missingFileRejected,
   corruptImportRejected,
   projectName,

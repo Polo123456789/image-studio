@@ -23,7 +23,10 @@ export interface StudioBriefPayload {
   aspectRatios: string[]
 }
 
+export type StudioDotState = 'draft' | 'running' | 'ready' | 'partial' | 'failed' | 'unknown'
+
 export interface StudioProject {
+  dotState: StudioDotState | null
   id: number
   slug: string
   brief: StudioBriefPayload

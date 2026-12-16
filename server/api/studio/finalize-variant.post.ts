@@ -1,3 +1,4 @@
+import { guardDotProject } from '../../utils/dot/guards'
 import type { StudioConceptMutationResponse, StudioFinalizeVariantPayload } from '../../../shared/types/studio'
 import { usesStudioPreview } from '../../../shared/utils/studio-generation'
 import { generateStoredFinalImageResult } from '../../utils/studio-generation'
@@ -10,6 +11,7 @@ import {
 
 export default defineEventHandler(async (event): Promise<StudioConceptMutationResponse> => {
   const payload = await readBody<StudioFinalizeVariantPayload>(event)
+  guardDotProject(payload.projectSlug, 'review')
   if (!payload || ![payload.projectSlug, payload.conceptId, payload.ratio, payload.previewVariantId].every(value => typeof value === 'string' && value.trim())
     || (payload.strategy !== 'reference' && payload.strategy !== 'prompt')) {
     throw createError({ statusCode: 400, statusMessage: 'Selecciona un preview y una opcion de generacion valida.' })

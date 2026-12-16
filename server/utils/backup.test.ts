@@ -15,7 +15,7 @@ afterEach(async () => {
 })
 
 describe('backup v2', () => {
-  test.each(['current', 'before-pauses', 'before-regeneration', 'before-review'])('restaura evaluaciones y versiones reemplazadas: schema=%s', async (version) => {
+  test.each(['current', 'before-dot', 'before-pauses', 'before-regeneration', 'before-review'])('restaura evaluaciones y versiones reemplazadas: schema=%s', async (version) => {
     const root = await mkdtemp(join(tmpdir(), 'image-studio-backup-test-'))
     temporaryDirectories.push(root)
     const databasePath = join(root, 'local.db')
@@ -45,6 +45,10 @@ describe('backup v2', () => {
     })
     const sqlite = new Database(databasePath)
     if (version !== 'current') {
+      sqlite.exec('DROP TABLE dot_requests; DROP TABLE dot_campaigns')
+      sqlite.exec('DELETE FROM __drizzle_migrations WHERE created_at = (SELECT max(created_at) FROM __drizzle_migrations)')
+    }
+    if (!['current', 'before-dot'].includes(version)) {
       sqlite.exec('DROP TABLE studio_project_style_pauses')
       sqlite.exec('DELETE FROM __drizzle_migrations WHERE created_at = (SELECT max(created_at) FROM __drizzle_migrations)')
     }
@@ -81,8 +85,12 @@ describe('backup v2', () => {
     `)
       .run(original.length, createHash('sha256').update(original).digest('hex'))
     if (version !== 'before-review') sqlite.exec("UPDATE studio_variants SET review_rating = 'good' WHERE id = 1")
-    if (version === 'current' || version === 'before-pauses') sqlite.exec('UPDATE studio_variants SET review_excluded = 1 WHERE id = 1')
-    if (version === 'current') sqlite.exec('INSERT INTO studio_project_style_pauses (project_id, creative_style_id) VALUES (1, 1)')
+    if (['current', 'before-dot', 'before-pauses'].includes(version)) sqlite.exec('UPDATE studio_variants SET review_excluded = 1 WHERE id = 1')
+    if (version === 'current') {
+      sqlite.exec('INSERT INTO studio_project_style_pauses (project_id, creative_style_id) VALUES (1, 1)')
+      sqlite.exec("INSERT INTO dot_campaigns (project_id,principal,assets_json,state,requested_concepts,preview_count,budget_day,claim_id) VALUES (1,'dot-owner','[]','partial',2,1,'2026-12-16','fixture-claim')")
+      sqlite.exec("INSERT INTO dot_requests VALUES ('dot-owner','fixture-key','fixture-hash','start',1,'2026-12-16T18:00:00Z')")
+    }
     sqlite.close()
 
     const resultPath = join(root, 'result.json')
@@ -99,6 +107,9 @@ describe('backup v2', () => {
     const result = JSON.parse(await readFile(resultPath, 'utf8')) as Record<string, unknown>
 
     expect(result).toEqual({
+      dotState: version === 'current' ? 'partial' : null,
+      dotReceiptCount: version === 'current' ? 1 : 0,
+      dotBudgetDay: version === 'current' ? '2026-12-16' : null,
       missingFileRejected: true,
       corruptImportRejected: true,
       projectName: 'Original',
@@ -106,7 +117,7 @@ describe('backup v2', () => {
       originalRestored: true,
       maintenanceReleased: true,
       reviewRating: version === 'before-review' ? null : 'good',
-      reviewExcluded: version === 'current' || version === 'before-pauses' ? 1 : 0,
+      reviewExcluded: ['current', 'before-dot', 'before-pauses'].includes(version) ? 1 : 0,
       pausedStyleCount: version === 'current' ? 1 : 0
     })
   })

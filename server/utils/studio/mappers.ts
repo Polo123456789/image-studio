@@ -86,6 +86,7 @@ export function mapConceptRows(
 export function mapProject(project: StudioProjectRow, concepts: StudioConcept[], pausedCreativeStyles: StudioPausedCreativeStyle[] = []): StudioProject {
   return {
     id: project.id,
+    dotState: null,
     slug: project.slug,
     brief: parseStoredStudioBrief(project.brief),
     concepts,

@@ -1,3 +1,4 @@
+import { guardDotProject, projectDotState } from '../dot/guards'
 import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { createError } from 'h3'
 import { canDiscardBadStudioConcept } from '../../../shared/review-status'
@@ -285,6 +286,7 @@ export function getStudioProjectBySlug(slug: string): StudioProject {
     .where(eq(studioProjectStylePauses.projectId, project.id))
     .orderBy(asc(creativeStyles.name)).all()
   const mapped = mapProject(project, listMappedProjectConcepts(project.id), paused)
+  mapped.dotState = projectDotState(slug)
   mapped.hasGeneratedConcepts = Boolean(db.select({ id: studioConcepts.id }).from(studioConcepts)
     .where(eq(studioConcepts.projectId, project.id)).limit(1).get())
   return mapped
@@ -301,6 +303,7 @@ function pauseProjectStyles(tx: StudioTransaction, project: StudioProject, ids: 
 }
 
 export function updateStudioProjectCreativeStylePause(slug: string, payload: StudioCreativeStylePausePayload): StudioProject {
+  guardDotProject(slug, 'locked')
   if (!payload || !Number.isSafeInteger(payload.creativeStyleId) || payload.creativeStyleId <= 0 || typeof payload.paused !== 'boolean') {
     throw createError({ statusCode: 400, statusMessage: 'Selecciona un estilo válido e indica si quieres pausarlo.' })
   }
@@ -377,6 +380,7 @@ export async function createStudioProject(brief: unknown): Promise<StudioProject
 }
 
 export function updateStudioProjectBrief(slug: string, brief: unknown): StudioProject {
+  guardDotProject(slug, 'locked')
   const project = getStudioProjectRowBySlug(slug)
   const normalizedBrief = normalizeStudioBriefPayload(brief)
 
@@ -399,6 +403,7 @@ export function updateStudioProjectBrief(slug: string, brief: unknown): StudioPr
 }
 
 export function saveStudioConcepts(slug: string, concepts: StudioConcept[]): StudioProject {
+  guardDotProject(slug, 'locked')
   const normalizedConcepts = validateStudioConcepts(concepts)
   const project = getStudioProjectRowBySlug(slug)
 
@@ -408,6 +413,7 @@ export function saveStudioConcepts(slug: string, concepts: StudioConcept[]): Stu
 }
 
 export function appendStudioConcepts(slug: string, concepts: StudioConcept[]): StudioConcept[] {
+  guardDotProject(slug, 'locked')
   const normalizedConcepts = validateStudioConcepts(concepts)
 
   if (!normalizedConcepts.length) {
@@ -427,6 +433,7 @@ export function updateStudioConceptSelectedVariant(
   ratio: string,
   activeVariantId: string
 ): void {
+  guardDotProject(slug, 'review')
   const project = getStudioProjectRowBySlug(slug)
   const conceptRow = getStudioConceptRow(project.id, conceptId)
   const formatRow = getStudioConceptFormatRow(conceptRow.id, ratio)
@@ -436,6 +443,7 @@ export function updateStudioConceptSelectedVariant(
 }
 
 export function updateStudioConceptFormatPrompt(slug: string, conceptId: string, ratio: string, promptDraft: string): StudioConcept {
+  guardDotProject(slug, 'locked')
   const project = getStudioProjectRowBySlug(slug)
   const conceptRow = getStudioConceptRow(project.id, conceptId)
   const formatRow = getStudioConceptFormatRow(conceptRow.id, ratio)
@@ -446,6 +454,7 @@ export function updateStudioConceptFormatPrompt(slug: string, conceptId: string,
 }
 
 export function discardStudioConcept(slug: string, conceptId: string): StudioConcept[] {
+  guardDotProject(slug, 'review')
   const project = getStudioProjectRowBySlug(slug)
   const conceptRow = getStudioConceptRow(project.id, conceptId)
 
@@ -455,6 +464,7 @@ export function discardStudioConcept(slug: string, conceptId: string): StudioCon
 }
 
 export function discardBadStudioConcepts(slug: string, conceptIds: unknown, pauseStyleIds: unknown = []): string[] {
+  guardDotProject(slug, 'locked')
   if (!Array.isArray(conceptIds) || !conceptIds.length || conceptIds.length > 1000
     || !conceptIds.every(id => typeof id === 'string' && id.trim())
     || new Set(conceptIds).size !== conceptIds.length) {
@@ -495,6 +505,7 @@ export function addStudioConceptVariant(
   resolution?: string,
   reviewSourceVariantId?: string
 ): StudioConcept {
+  guardDotProject(slug, mode === 'final' ? 'review' : 'locked')
   const project = getStudioProjectRowBySlug(slug)
   const conceptRow = getStudioConceptRow(project.id, conceptId)
   const formatRow = getStudioConceptFormatRow(conceptRow.id, ratio)
@@ -549,6 +560,7 @@ export function saveStudioConceptGeneratedVariants(
   resolution: string,
   mode: StudioVariantMode = 'final'
 ): StudioConcept {
+  guardDotProject(slug, 'locked')
   const project = getStudioProjectRowBySlug(slug)
   const conceptRow = getStudioConceptRow(project.id, conceptId)
   const generatedFormatsWithRows = generatedFormats.map((generatedFormat) => ({
@@ -567,6 +579,7 @@ export function getStudioConceptById(slug: string, conceptId: string): StudioCon
 
 /** Scope the review to an existing image, including historical versions. */
 export function reviewStudioVariant(slug: string, payload: StudioReviewPayload): StudioReviewResponse {
+  guardDotProject(slug, 'review')
   const project = getStudioProjectRowBySlug(slug)
   const concept = getStudioConceptRow(project.id, payload.conceptId)
   const format = getStudioConceptFormatRow(concept.id, payload.ratio)

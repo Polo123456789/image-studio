@@ -1,3 +1,4 @@
+import { dotMigrationSql } from './dot/migration'
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, createWriteStream } from 'node:fs'
 import { copyFile, mkdtemp, mkdir, open, readFile, readdir, rename, rm, stat, unlink } from 'node:fs/promises'
@@ -30,7 +31,8 @@ const maxBackupUploadBytes = positiveLimit(process.env.IMAGE_STUDIO_BACKUP_MAX_B
 const maxBackupEntryCount = positiveLimit(process.env.IMAGE_STUDIO_BACKUP_MAX_ENTRIES, 100_000)
 const maxBackupExpandedBytes = positiveLimit(process.env.IMAGE_STUDIO_BACKUP_MAX_EXPANDED_BYTES, 10 * 1024 * 1024 * 1024)
 const allowedZipPrefixes = ['manifest.json', 'db/local.db', 'uploads/']
-const expectedSchemaHash = '8e3fac7e94ec5b4973eae860c8aa497acf607caceca873a15b9a47159b8a4a8c'
+const expectedSchemaHash = '8b2d826a06c135341cacb5fce38a5e5ac799e0c6b3dcee7ad39f6be16c891ab9'
+const beforeDotSchemaHash = '8e3fac7e94ec5b4973eae860c8aa497acf607caceca873a15b9a47159b8a4a8c'
 const beforePausesSchemaHash = 'fd160e4ffccb5f2f2035eff02e22f09339f5837b2fed6b84f165dc52f33b305a'
 const reviewSchemaHash = '8512757629fc7cdc5d641b531fc4aa465c02ba3c0ff21eb93fe0eab91a2d423b'
 const legacySchemaHash = '995039db0d088039879693c6c60299c89f32e13ac230398a7ace9dd7ced656eb'
@@ -339,6 +341,9 @@ function validateExtractedSqliteFile(sqlitePath: string) {
     if ([legacySchemaHash, reviewSchemaHash, beforePausesSchemaHash].includes(previousHash)) {
       upgrades.push({ tag: '0015_free_talos', sql: stylePauseMigrationSql })
     }
+    if ([legacySchemaHash, reviewSchemaHash, beforePausesSchemaHash, beforeDotSchemaHash].includes(previousHash)) {
+      upgrades.push({ tag: '0016_nice_invaders', sql: dotMigrationSql })
+    }
     if (upgrades.length) {
       sqlite.transaction(() => {
         sqlite.exec('CREATE TABLE IF NOT EXISTS "__drizzle_migrations" (id INTEGER PRIMARY KEY AUTOINCREMENT, hash text NOT NULL, created_at numeric)')
@@ -353,6 +358,8 @@ function validateExtractedSqliteFile(sqlitePath: string) {
     const integrity = sqlite.pragma('integrity_check', { simple: true })
     const foreignKeyFailures = sqlite.pragma('foreign_key_check') as unknown[]
     const requiredSchema: Record<string, string[]> = {
+      dot_campaigns: ['project_id', 'principal', 'assets_json', 'state', 'requested_concepts', 'preview_count', 'error_code', 'budget_day', 'started_at', 'finished_at', 'claim_id', 'claim_expires_at'],
+      dot_requests: ['principal', 'idempotency_key', 'request_hash', 'operation', 'project_id', 'created_at'],
       app_settings: ['id', 'gemini_api_key', 'concept_generator_prompt', 'image_generator_prompt', 'style_guide_reverse_engineering_prompt', 'created_at', 'updated_at'],
       brands: ['id', 'name', 'description', 'default_style_guide_id', 'created_at', 'updated_at'],
       style_guides: ['id', 'name', 'content', 'brand_id', 'created_at', 'updated_at'],
@@ -371,6 +378,8 @@ function validateExtractedSqliteFile(sqlitePath: string) {
     })
 
     const requiredIndexes = [
+      'dot_campaigns_budget_day_index',
+      'dot_requests_principal_key_unique',
       'assets_hash_unique',
       'creative_styles_name_unique',
       'studio_concept_formats_concept_id_ratio_unique',
@@ -383,6 +392,8 @@ function validateExtractedSqliteFile(sqlitePath: string) {
     ]
     const indexes = new Set((sqlite.prepare("select name from sqlite_master where type = 'index'").all() as Array<{ name: string }>).map(row => row.name))
     const requiredForeignKeys: Record<string, string[]> = {
+      dot_campaigns: ['project_id:studio_projects:id'],
+      dot_requests: ['project_id:studio_projects:id'],
       style_guides: ['brand_id:brands:id'],
       assets: ['brand_id:brands:id'],
       studio_concepts: ['project_id:studio_projects:id', 'creative_style_id:creative_styles:id'],

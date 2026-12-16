@@ -1,3 +1,4 @@
+import { guardDotProject } from '../../utils/dot/guards'
 import type { StudioConceptResponse, StudioGenerateConceptsPayload } from '../../../shared/types/studio'
 
 import { generateConceptSeeds } from '../../utils/gemini'
@@ -6,6 +7,7 @@ import { saveStudioConcepts, updateStudioProjectBrief } from '../../utils/studio
 
 export default defineEventHandler(async (event): Promise<StudioConceptResponse> => {
   const payload = await readBody<StudioGenerateConceptsPayload>(event)
+  guardDotProject(payload.projectSlug, 'locked')
 
   const brief = payload.brief
 

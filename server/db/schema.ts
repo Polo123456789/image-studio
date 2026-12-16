@@ -191,3 +191,28 @@ export const studioVariantsRelations = relations(studioVariants, ({ one }) => ({
     references: [studioConceptFormats.id]
   })
 }))
+
+// No cascading deletes: ownership and spending receipts survive ordinary operations.
+export const dotCampaigns = sqliteTable('dot_campaigns', {
+  projectId: integer('project_id').primaryKey().references(() => studioProjects.id),
+  principal: text('principal').notNull(),
+  assetsJson: text('assets_json').notNull(),
+  state: text('state').notNull(),
+  requestedConcepts: integer('requested_concepts').notNull(),
+  previewCount: integer('preview_count').notNull().default(0),
+  errorCode: text('error_code'),
+  budgetDay: text('budget_day'),
+  startedAt: text('started_at'),
+  finishedAt: text('finished_at'),
+  claimId: text('claim_id'),
+  claimExpiresAt: text('claim_expires_at')
+}, table => ({ budgetDayIndex: index('dot_campaigns_budget_day_index').on(table.budgetDay) }))
+
+export const dotRequests = sqliteTable('dot_requests', {
+  principal: text('principal').notNull(),
+  idempotencyKey: text('idempotency_key').notNull(),
+  requestHash: text('request_hash').notNull(),
+  operation: text('operation').notNull(),
+  projectId: integer('project_id').notNull().references(() => studioProjects.id),
+  createdAt: text('created_at').notNull()
+}, table => ({ principalKeyUnique: uniqueIndex('dot_requests_principal_key_unique').on(table.principal, table.idempotencyKey) }))
