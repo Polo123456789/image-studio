@@ -1,4 +1,4 @@
-import { guardDotProject } from '../../utils/dot/guards'
+import { guardDotProject, reserveHumanGeneration } from '../../utils/dot/guards'
 import type { StudioConceptResponse, StudioGenerateConceptsPayload } from '../../../shared/types/studio'
 
 import { generateConceptSeeds } from '../../utils/gemini'
@@ -12,6 +12,8 @@ export default defineEventHandler(async (event): Promise<StudioConceptResponse> 
   const brief = payload.brief
 
   const project = updateStudioProjectBrief(payload.projectSlug, brief)
+
+  reserveHumanGeneration(payload.projectSlug)
 
   const seedConcepts = await generateConceptSeeds(brief, project.pausedCreativeStyles.map(style => style.id))
 

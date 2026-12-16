@@ -39,8 +39,8 @@
         {{ loadError }}
       </div>
 
-      <div v-else-if="dotState" class="rounded-lg border border-border bg-surface p-6 text-sm text-text">
-        El brief inicial de esta campaña Dot es permanente.
+      <div v-else-if="dotState === 'running'" class="rounded-lg border border-border bg-surface p-6 text-sm text-text">
+        Dot está generando. Podrás editar el brief cuando termine.
         <p class="mt-3 whitespace-pre-wrap text-text-muted">{{ brief.plainBrief }}</p>
         <NuxtLink :to="`/studio/${slug}/concepts`" class="mt-4 inline-block text-accent">Ver previews y estado</NuxtLink>
       </div>

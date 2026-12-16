@@ -10,7 +10,7 @@
 
       <p v-if="dotState" role="status" class="mb-4 rounded-lg border border-border bg-surface p-4 text-sm text-text">
         Campaña Dot · {{ dotLabels[dotState] }}. Revisa las referencias y la fidelidad del empaque antes de aprobar.
-        {{ ['ready', 'partial'].includes(dotState) ? 'Puedes revisar y generar el arte final de cada preview.' : 'Solo inspección. La generación inicial se controla desde Dot.' }}
+        {{ dotState === 'running' ? 'Espera a que termine Dot para editar o generar.' : 'Brief editable. Abrir o guardar no genera imágenes. Puedes generar más explícitamente desde aquí.' }}
       </p>
       <!-- Tabs -->
       <div class="mb-4 flex gap-1 rounded-lg border border-border bg-surface-2/50 p-1">
@@ -81,7 +81,7 @@
         <div v-for="concept in sortedConcepts" :key="concept.id" :class="concept.id === mobileConceptId ? '' : 'hidden lg:block'">
           <div v-if="concept === badConcepts[0]" class="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-6">
             <h2 class="text-sm text-text-muted">Todas malas · {{ badConcepts.length }} {{ badConcepts.length === 1 ? 'concepto' : 'conceptos' }}</h2>
-            <button v-if="!dotState && discardableBadConcepts.length" type="button" :disabled="discardingBadConcepts || stylePauseSaving || loadingMoreConcepts || reviewSaving || discardableBadConcepts.some(item => isConceptGenerating(item.id))" class="rounded-lg border border-danger/40 px-3 py-2 text-xs text-danger transition hover:bg-danger/10 disabled:opacity-40" @click="openDiscardBadConcepts">Eliminar todas malas · {{ discardableBadConcepts.length }}</button>
+            <button v-if="dotState !== 'running' && discardableBadConcepts.length" type="button" :disabled="discardingBadConcepts || stylePauseSaving || loadingMoreConcepts || reviewSaving || discardableBadConcepts.some(item => isConceptGenerating(item.id))" class="rounded-lg border border-danger/40 px-3 py-2 text-xs text-danger transition hover:bg-danger/10 disabled:opacity-40" @click="openDiscardBadConcepts">Eliminar todas malas · {{ discardableBadConcepts.length }}</button>
           </div>
           <StudioConceptCard
             :concept="concept"
@@ -123,7 +123,7 @@
           />
         </div>
 
-        <section v-if="!dotState" class="rounded-xl border border-border bg-surface px-6 py-8">
+        <section v-if="dotState !== 'running'" class="rounded-xl border border-border bg-surface px-6 py-8">
           <div class="mx-auto flex max-w-2xl flex-col items-center text-center">
             <p class="font-mono text-[10px] uppercase tracking-[0.3em] text-text-muted">Mas opciones</p>
             <p class="mt-3 text-sm leading-6 text-text-muted">
@@ -200,7 +200,7 @@
         :saving="reviewSaving"
         :error="reviewError || reviewRegenerationError"
         :regenerating-count="reviewRegeneratingCount"
-        :can-regenerate="!dotState && reviewCanRegenerate"
+        :can-regenerate="dotState !== 'running' && reviewCanRegenerate"
         :message="reviewMessage"
         :can-undo="reviewCanUndo"
         @close="closeReview"

@@ -41,13 +41,13 @@ let seedCalls = 0, imageCalls = 0
 const fake = {
   configured: () => true,
   seeds: async (brief, policy) => {
-    seedCalls++; assert.equal(policy.snapshots.length, 1); assert.equal(policy.snapshots[0].inlineData.data, bytes.toString('base64'))
+    seedCalls++; assert.equal(policy.snapshots.length, 1); assert.equal(createHash('sha256').update(Buffer.from(policy.snapshots[0].inlineData.data, 'base64')).digest('hex'), policy.snapshots[0].asset.hash)
     assert.equal(brief.resolution, '4K alta calidad'); assert.equal(brief.styleGuideId, null)
     return Array.from({ length: brief.conceptCount }, () => ({ title: 'Concepto', subtitle: 'Producto', rationale: 'Ventas', variantPrompts: { '4:5': 'Empaque exacto' } }))
   },
   concept: async (brief, seed, policy) => {
     policy.assertActive(); imageCalls++
-    assert.equal(policy.snapshots[0].inlineData.data, bytes.toString('base64'))
+    assert.equal(createHash('sha256').update(Buffer.from(policy.snapshots[0].inlineData.data, 'base64')).digest('hex'), policy.snapshots[0].asset.hash)
     const id = `concept-${randomUUID()}`, image = await storeStudioImage(bytes)
     const variant = createGeneratedVariant(id, '4:5', 1, 'preview', seed.variantPrompts['4:5'], image, '1K')
     return { id, title: seed.title, subtitle: seed.subtitle, rationale: seed.rationale, creativeStyleId: null, creativeStyleName: null, selectedRatio: '4:5', approvedAt: null,
@@ -116,12 +116,56 @@ assert.equal(sqlite.prepare('SELECT count(*) AS n FROM creative_styles').get().n
 assert.equal(sqlite.prepare("SELECT count(*) AS n FROM studio_variants WHERE mode!='preview' OR review_rating IS NOT NULL").get().n, 0)
 assert.equal((await campaigns.startCampaign(slug, sk, startHash(slug), fake)).body.state, 'ready')
 await assert.rejects(campaigns.startCampaign(slug, randomUUID(), startHash(slug), fake), e => e.code === 'already_started')
-assert.throws(() => repo.updateStudioProjectBrief(slug, input.brief))
-assert.throws(() => repo.appendStudioConcepts(slug, []))
+repo.updateStudioProjectBrief(slug, repo.getStudioProjectBySlug(slug).brief)
+repo.appendStudioConcepts(slug, [])
 assert.equal(repo.getStudioProjectBySlug(slug).dotState, 'ready')
 guards.guardDotProject(slug, 'review')
 const preview = repo.getStudioProjectBySlug(slug).concepts[0]
 repo.reviewStudioVariant(slug, { conceptId: preview.id, ratio: '4:5', variantId: preview.formats[0].activeVariantId, rating: 'good' })
+// Latest human edits, new selections, and original pins are validated before spending.
+clearBudget()
+const editable = await create('Editable')
+const replacement = await fixtureAsset('Replacement', await sharp(bytes).png({ compressionLevel: 0 }).toBuffer())
+const edited = { ...repo.getStudioProjectBySlug(editable).brief, plainBrief: 'Nuevo enfoque humano.', assetIds: [replacement.id] }
+const beforeEditCalls = seedCalls + imageCalls
+repo.updateStudioProjectBrief(editable, edited)
+repo.getStudioProjectBySlug(editable)
+assert.equal(seedCalls + imageCalls, beforeEditCalls)
+const editKey = randomUUID()
+await campaigns.startCampaign(editable, editKey, startHash(editable), { ...fake, seeds: async (brief, policy) => {
+  assert.equal(brief.plainBrief, edited.plainBrief)
+  assert.deepEqual(brief.assetIds, [replacement.id])
+  assert.equal(policy.snapshots[0].asset.id, replacement.id)
+  return fake.seeds(brief, policy)
+} })
+repo.updateStudioProjectBrief(editable, { ...edited, plainBrief: 'Ajustado después de ver imágenes.' })
+const beforeReplayCalls = seedCalls + imageCalls
+await campaigns.startCampaign(editable, editKey, startHash(editable), fake)
+assert.equal(seedCalls + imageCalls, beforeReplayCalls)
+const humanFirst = await create('Human first')
+guards.reserveHumanGeneration(humanFirst)
+assert.equal(campaigns.campaignStatus(humanFirst).errorCode, 'human_started')
+await assert.rejects(campaigns.startCampaign(humanFirst, randomUUID(), startHash(humanFirst), fake), e => e.code === 'already_started')
+assert.equal(sqlite.prepare('SELECT budget_day FROM dot_campaigns WHERE project_id=(SELECT id FROM studio_projects WHERE slug=?)').get(humanFirst).budget_day, null)
+const incompatible = await create('Incompatible')
+const incompatibleBrief = repo.getStudioProjectBySlug(incompatible).brief
+repo.updateStudioProjectBrief(incompatible, { ...incompatibleBrief, conceptCount: 5, aspectRatios: ['4:5', '1:1'] })
+await assert.rejects(campaigns.startCampaign(incompatible, randomUUID(), startHash(incompatible), fake))
+assert.equal(campaigns.campaignStatus(incompatible).state, 'draft')
+assert.equal(seedCalls + imageCalls, beforeReplayCalls)
+const stale = await create('Stale preflight')
+const staleBrief = repo.getStudioProjectBySlug(stale).brief
+await assert.rejects(campaigns.startCampaign(stale, randomUUID(), startHash(stale), { ...fake, configured: () => {
+  repo.updateStudioProjectBrief(stale, { ...staleBrief, plainBrief: 'Cambio concurrente.' })
+  return true
+} }), e => e.code === 'campaign_locked')
+assert.equal(campaigns.campaignStatus(stale).state, 'draft')
+const pinned = await create('Original pin')
+const oldHash = hash
+sqlite.prepare('UPDATE assets SET hash=? WHERE id=1').run('f'.repeat(64))
+await assert.rejects(campaigns.startCampaign(pinned, randomUUID(), startHash(pinned), fake), e => e.code === 'asset_changed')
+sqlite.prepare('UPDATE assets SET hash=? WHERE id=1').run(oldHash)
+assert.equal(seedCalls + imageCalls, beforeReplayCalls)
 // Claim remains running across HTTP disconnect; a second same-key caller gets 202.
 clearBudget()
 const running = await create('Running'), rk = randomUUID()
@@ -130,6 +174,8 @@ const enteredPromise = new Promise(r => { entered = r })
 const block = new Promise(r => { resume = r })
 const run = campaigns.startCampaign(running, rk, startHash(running), { ...fake, seeds: async (...args) => { entered(); await block; return fake.seeds(...args) } })
 await enteredPromise
+assert.throws(() => repo.updateStudioProjectBrief(running, repo.getStudioProjectBySlug(running).brief))
+assert.throws(() => guards.reserveHumanGeneration(running))
 assert.equal(getMaintenanceState().activeRequests, 1)
 assert.equal((await campaigns.startCampaign(running, rk, startHash(running), fake)).status, 202)
 let drained = false
@@ -145,7 +191,7 @@ const unknown = await create('Unknown')
 assert.equal((await campaigns.startCampaign(unknown, randomUUID(), startHash(unknown), { ...fake, seeds: async () => { throw new Error('timeout with private details') } })).body.state, 'unknown')
 const expired = await create('Expired')
 sqlite.prepare("UPDATE dot_campaigns SET state='running',claim_id='expired',claim_expires_at='2000-01-01T00:00:00Z',budget_day='2000-01-01' WHERE project_id=(SELECT id FROM studio_projects WHERE slug=?)").run(expired)
-assert.equal(campaigns.campaignStatus(expired).state, 'unknown'); assert.throws(() => guards.guardDotProject(expired, 'review'))
+assert.equal(campaigns.campaignStatus(expired).state, 'unknown'); guards.guardDotProject(expired, 'review')
 // Fail persistence after the first successful preview; previous work stays saved.
 clearBudget()
 const broken = await create('Persistence failure')
@@ -238,15 +284,6 @@ try {
   assert.equal(finalized.concept.formats[0].variants[0].mode, 'final')
   assert.equal(campaigns.campaignStatus(actual).previewCount, 2)
   assert.equal(transportRequests.at(-1).generationConfig.imageConfig.imageSize, '4K')
-  const beforeBlocked = transportRequests.length
-  for (const file of ['concepts', 'regenerate-variant', 'generate-pending-formats']) {
-    globalThis.readBody = async () => ({ projectSlug: actual, brief: actualProject.brief })
-    const handler = jiti(`../server/api/studio/${file}.post.ts`).default
-    await assert.rejects(handler({}), e => e.statusCode === 409)
-  }
-  globalThis.readBody = async () => ({ ...finalPayload, projectSlug: expired })
-  await assert.rejects(finalize({}), e => e.statusCode === 409)
-  assert.equal(transportRequests.length, beforeBlocked)
   transportFailure = true; transportRequests.length = 0
   const unavailable = await create('No SDK retries')
   assert.equal((await campaigns.startCampaign(unavailable, randomUUID(), startHash(unavailable))).body.state, 'unknown')
@@ -298,7 +335,7 @@ try {
   process.env.IMAGE_STUDIO_DOT_TOKEN_SHA256 = 'invalid'; assert.equal((await fetch(`${origin}/api/dot/v1/assets`, { headers })).status, 404)
   process.env.IMAGE_STUDIO_DOT_TOKEN_SHA256 = originalDigest
   process.env.IMAGE_STUDIO_DOT_ENABLED = '0'; assert.equal((await fetch(`${origin}/api/dot/v1/assets`, { headers })).status, 404)
-  assert.throws(() => guards.guardDotProject(expired)); assert.equal(repo.getStudioProjectBySlug(slug).dotState, 'ready')
+  guards.guardDotProject(expired); assert.equal(repo.getStudioProjectBySlug(slug).dotState, 'ready')
   process.env.IMAGE_STUDIO_DOT_ENABLED = '1'
   const rotated = `dot_v1_${'b'.repeat(64)}`
   process.env.IMAGE_STUDIO_DOT_TOKEN_SHA256 = createHash('sha256').update(rotated).digest('hex')

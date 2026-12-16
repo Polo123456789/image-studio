@@ -92,7 +92,7 @@ export async function useStudioConceptEditor() {
 		generationMessage.value = "";
 	}
 
-	const review = useStudioReview(concepts, routeProjectSlug, regenerateReviewEntry, entry => !dotState.value && !isConceptGenerating(entry.conceptId), confirmedReviewRatings);
+	const review = useStudioReview(concepts, routeProjectSlug, regenerateReviewEntry, entry => dotState.value !== "running" && !isConceptGenerating(entry.conceptId), confirmedReviewRatings);
 
 	void ensureInitialConcepts();
 	syncPromptDrafts(concepts.value);
@@ -488,7 +488,7 @@ export async function useStudioConceptEditor() {
 	}
 
 	async function finalizeVariant(conceptId: string) {
-    if (dotState.value && !["ready", "partial"].includes(dotState.value)) return;
+    if (dotState.value === "running") return;
 		const generationSlug = routeProjectSlug.value;
 		const concept = concepts.value.find(item => item.id === conceptId);
 		const format = concept ? selectedFormat(concept) : undefined;
@@ -533,7 +533,7 @@ export async function useStudioConceptEditor() {
 
 
 	async function retryRegenerationTask(taskId: string) {
-    if (dotState.value) return;
+    if (dotState.value === "running") return;
 		const task = regenerationTasks.value.find(item => item.id === taskId);
 		if (!task || task.status !== 'error' || task.request.projectSlug !== routeProjectSlug.value || isConceptGenerating(task.request.conceptId)) {
 			handledRetries.delete(taskId);
@@ -566,7 +566,7 @@ export async function useStudioConceptEditor() {
 	}
 
 	async function regenerateReviewEntry(entry: StudioReviewEntry) {
-    if (dotState.value) return;
+    if (dotState.value === "running") return;
 		const slug = routeProjectSlug.value;
 		if (!slug || isConceptGenerating(entry.conceptId)) throw new Error("Este concepto ya se está regenerando.");
 		const existingIds = new Set(concepts.value.find(concept => concept.id === entry.conceptId)?.formats.find(format => format.ratio === entry.ratio)?.variants.map(variant => variant.id));
@@ -593,7 +593,7 @@ export async function useStudioConceptEditor() {
 	}
 
 	async function regenerateVariant(conceptId: string, targetSize?: '1K' | '2K' | '4K') {
-    if (dotState.value) return;
+    if (dotState.value === "running") return;
 		const concept = concepts.value.find((item) => item.id === conceptId);
 		const format = concept ? selectedFormat(concept) : null;
 
@@ -636,7 +636,7 @@ export async function useStudioConceptEditor() {
 	}
 
 	async function generatePendingFormats(conceptId: string) {
-    if (dotState.value) return;
+    if (dotState.value === "running") return;
 		const generationSlug = routeProjectSlug.value;
 		const concept = concepts.value.find((item) => item.id === conceptId);
 
@@ -708,7 +708,7 @@ export async function useStudioConceptEditor() {
 	}
 
 	function discardConcept(conceptId: string) {
-    if (dotState.value && !["ready", "partial"].includes(dotState.value)) return;
+    if (dotState.value === "running") return;
 		concepts.value = concepts.value.filter(
 			(concept) => concept.id !== conceptId,
 		);
@@ -725,7 +725,7 @@ export async function useStudioConceptEditor() {
 	}
 
 	async function discardBadConcepts(conceptIds: string[], pauseStyleIds: number[] = []) {
-    if (dotState.value) return;
+    if (dotState.value === "running") return;
 		if (discardingBadConcepts.value || stylePauseSaving.value || review.reviewSaving.value || !routeProjectSlug.value) return false;
 		const slug = routeProjectSlug.value;
 		discardingBadConcepts.value = true;
@@ -753,7 +753,7 @@ export async function useStudioConceptEditor() {
 	}
 
 	async function generateMoreConcepts() {
-    if (dotState.value) return;
+    if (dotState.value === "running") return;
 		const generationSlug = routeProjectSlug.value;
 		if (!routeProjectSlug.value || stylePauseSaving.value || discardingBadConcepts.value || loadingMoreConcepts.value) {
 			return;
@@ -798,7 +798,7 @@ export async function useStudioConceptEditor() {
 	}
 
 	async function useConceptStyleForNextGenerations(conceptId: string) {
-    if (dotState.value) return;
+    if (dotState.value === "running") return;
 		if (!routeProjectSlug.value || stylePauseSaving.value || discardingBadConcepts.value) {
 			return;
 		}
@@ -840,7 +840,7 @@ export async function useStudioConceptEditor() {
 	}
 
 	async function setCreativeStylePaused(creativeStyleId: number, paused: boolean) {
-    if (dotState.value) return;
+    if (dotState.value === "running") return;
 		if (!routeProjectSlug.value || stylePauseSaving.value || discardingBadConcepts.value || loadingMoreConcepts.value) return;
 		const slug = routeProjectSlug.value;
 		stylePauseSaving.value = true;
@@ -907,7 +907,7 @@ export async function useStudioConceptEditor() {
 	}
 
 	function openPromptModal(conceptId: string) {
-    if (dotState.value) return;
+    if (dotState.value === "running") return;
 		promptModalConceptId.value = conceptId;
 		modalPromptDraft.value = promptDrafts.value[conceptId] || "";
 	}

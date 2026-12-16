@@ -6,8 +6,8 @@ import { generateConceptSeeds } from '../gemini'
 import { createGeneratedConcept } from '../studio-generation'
 import { getServerAppSettings } from '../settings'
 import { acquireApplicationRequest } from '../maintenance'
-import { assetMetadata, verifiedAsset, type Snapshot } from './assets'
-import { budgetClock, dotPrincipal, DotError, fail, type CampaignInput, type DotState, type Pin } from './contract'
+import { assetMetadata, assetRow, verifiedAsset, type Snapshot } from './assets'
+import { budgetClock, dotPrincipal, DotError, fail, type CampaignInput, type DotState, type Pin, validateCampaign } from './contract'
 import type { DotExecutionPolicy } from './policy'
 import type { StudioBriefPayload, StudioConcept, StudioConceptSeed } from '../../../shared/types/studio'
 
@@ -104,10 +104,13 @@ export async function startCampaign(slug: string, key: string, hash: string, exe
   if (original.state !== 'draft') fail(409, 'already_started', 'La campaña ya fue iniciada.')
   if (!execution.configured()) fail(503, 'provider_unconfigured', 'El proveedor no está configurado.')
   const brief = parseStoredStudioBrief(original.brief)
-  const pins = JSON.parse(original.assets_json) as Pin[]
-  // Validate the exact persisted Dot brief, never accept human overrides.
-  const expected = normalized({ brief: { projectName: brief.projectName, goal: brief.goal, plainBrief: brief.plainBrief!, brandId: brief.brandId, mediaChannels: brief.mediaChannels, aspectRatios: brief.aspectRatios, conceptCount: brief.conceptCount }, assets: pins }, brand(brief.brandId))
-  if (serializeStudioBrief(expected) !== original.brief) fail(409, 'campaign_locked', 'El brief de la campaña cambió.')
+  const originalPins = JSON.parse(original.assets_json) as Pin[]
+  const pins = (brief.assetIds ?? []).map(id => originalPins.find(pin => pin.id === id) ?? { id, hash: assetRow(id)?.hash ?? '' })
+  // Human edits remain ordinary Studio settings. Dot requires a compatible bounded batch.
+  validateCampaign({ brief: { projectName: brief.projectName, goal: brief.goal, plainBrief: brief.plainBrief,
+    brandId: brief.brandId, mediaChannels: brief.mediaChannels, aspectRatios: brief.aspectRatios, conceptCount: brief.conceptCount }, assets: pins })
+  if (brief.briefMode !== 'plain' || brief.resolution !== '4K alta calidad' || brief.conceptCount > original.requested_concepts)
+    fail(409, 'campaign_locked', 'Dot requiere brief plano, resolución 4K, un formato y como máximo la cantidad inicial de conceptos.')
   const refs = await snapshots(pins, brief.brandId)
   const release = acquireApplicationRequest()
   try {
@@ -127,7 +130,7 @@ export async function startCampaign(slug: string, key: string, hash: string, exe
       const count = (sql().prepare('SELECT count(*) AS n FROM dot_campaigns WHERE budget_day=?').get(clock.day) as { n: number }).n
       if (count >= 3) throw new DotError(429, 'daily_limit', 'Se alcanzó el límite diario.', clock.retryAfter)
       writeReceipt(key, hash, 'start', current.project_id)
-      sql().prepare("UPDATE dot_campaigns SET state='running',budget_day=?,started_at=?,claim_id=?,claim_expires_at=? WHERE project_id=? AND state='draft'").run(clock.day, now.toISOString(), claim, expires, current.project_id)
+      sql().prepare("UPDATE dot_campaigns SET state='running',requested_concepts=?,assets_json=?,budget_day=?,started_at=?,claim_id=?,claim_expires_at=? WHERE project_id=? AND state='draft'").run(brief.conceptCount, JSON.stringify(pins), clock.day, now.toISOString(), claim, expires, current.project_id)
       return true
     })
     if (!claimed) { const body = campaignStatus(slug); return { status: body.state === 'running' ? 202 : 200, body } }
@@ -142,7 +145,7 @@ export async function startCampaign(slug: string, key: string, hash: string, exe
       assertActive()
       const seeds = await execution.seeds(brief, policy)
       if (!Array.isArray(seeds) || !seeds.length) throw new KnownFailure()
-      for (const seed of seeds.slice(0, original.requested_concepts)) {
+      for (const seed of seeds.slice(0, brief.conceptCount)) {
         stage = 'preview'; assertActive()
         if (!seed || !seed.title || !seed.subtitle || !seed.rationale || !seed.variantPrompts?.[brief.aspectRatios[0]!]) throw new KnownFailure()
         const concept = await execution.concept(brief, seed, policy)
