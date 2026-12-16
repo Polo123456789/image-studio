@@ -8,6 +8,10 @@
         <span class="text-text">{{ brief.projectName || 'Proyecto' }}</span>
       </nav>
 
+      <p v-if="dotState" role="status" class="mb-4 rounded-lg border border-border bg-surface p-4 text-sm text-text">
+        Campaña Dot · {{ dotLabels[dotState] }}. Revisa las referencias y la fidelidad del empaque antes de aprobar.
+        {{ ['ready', 'partial'].includes(dotState) ? 'Puedes revisar y generar el arte final de cada preview.' : 'Solo inspección. La generación inicial se controla desde Dot.' }}
+      </p>
       <!-- Tabs -->
       <div class="mb-4 flex gap-1 rounded-lg border border-border bg-surface-2/50 p-1">
         <NuxtLink
@@ -66,7 +70,7 @@
       </div>
 
       <div v-else class="space-y-4 lg:space-y-10">
-        <p v-if="!concepts.length" class="rounded-lg border border-border bg-surface px-6 py-8 text-sm text-text-muted">No hay conceptos disponibles. Puedes generar más con el mismo brief.</p>
+        <p v-if="!concepts.length" class="rounded-lg border border-border bg-surface px-6 py-8 text-sm text-text-muted">{{ dotState ? 'No hay previews guardados en esta campaña Dot.' : 'No hay conceptos disponibles. Puedes generar más con el mismo brief.' }}</p>
         <nav v-if="sortedConcepts.length" aria-label="Elegir concepto" class="flex items-center gap-2 rounded-xl border border-border bg-surface p-2 lg:hidden">
           <button type="button" aria-label="Concepto anterior" :disabled="mobileConceptIndex <= 0" class="rounded-lg border border-border px-3 disabled:opacity-40" @click="moveMobileConcept(-1)">←</button>
           <label class="min-w-0 flex-1 text-xs text-text-muted"><span class="sr-only">Concepto {{ mobileConceptIndex + 1 }} de {{ sortedConcepts.length }}</span>
@@ -77,10 +81,11 @@
         <div v-for="concept in sortedConcepts" :key="concept.id" :class="concept.id === mobileConceptId ? '' : 'hidden lg:block'">
           <div v-if="concept === badConcepts[0]" class="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-6">
             <h2 class="text-sm text-text-muted">Todas malas · {{ badConcepts.length }} {{ badConcepts.length === 1 ? 'concepto' : 'conceptos' }}</h2>
-            <button v-if="discardableBadConcepts.length" type="button" :disabled="discardingBadConcepts || stylePauseSaving || loadingMoreConcepts || reviewSaving || discardableBadConcepts.some(item => isConceptGenerating(item.id))" class="rounded-lg border border-danger/40 px-3 py-2 text-xs text-danger transition hover:bg-danger/10 disabled:opacity-40" @click="openDiscardBadConcepts">Eliminar todas malas · {{ discardableBadConcepts.length }}</button>
+            <button v-if="!dotState && discardableBadConcepts.length" type="button" :disabled="discardingBadConcepts || stylePauseSaving || loadingMoreConcepts || reviewSaving || discardableBadConcepts.some(item => isConceptGenerating(item.id))" class="rounded-lg border border-danger/40 px-3 py-2 text-xs text-danger transition hover:bg-danger/10 disabled:opacity-40" @click="openDiscardBadConcepts">Eliminar todas malas · {{ discardableBadConcepts.length }}</button>
           </div>
           <StudioConceptCard
             :concept="concept"
+            :dot-state="dotState"
             :style-paused="pausedCreativeStyles.some(style => style.id === concept.creativeStyleId)"
             :style-pause-saving="stylePauseSaving || discardingBadConcepts || loadingMoreConcepts"
             :style-good-image-count="concept.creativeStyleId ? studioStyleGoodImageCount(concepts, concept.creativeStyleId) : 0"
@@ -118,7 +123,7 @@
           />
         </div>
 
-        <section class="rounded-xl border border-border bg-surface px-6 py-8">
+        <section v-if="!dotState" class="rounded-xl border border-border bg-surface px-6 py-8">
           <div class="mx-auto flex max-w-2xl flex-col items-center text-center">
             <p class="font-mono text-[10px] uppercase tracking-[0.3em] text-text-muted">Mas opciones</p>
             <p class="mt-3 text-sm leading-6 text-text-muted">
@@ -195,7 +200,7 @@
         :saving="reviewSaving"
         :error="reviewError || reviewRegenerationError"
         :regenerating-count="reviewRegeneratingCount"
-        :can-regenerate="reviewCanRegenerate"
+        :can-regenerate="!dotState && reviewCanRegenerate"
         :message="reviewMessage"
         :can-undo="reviewCanUndo"
         @close="closeReview"
@@ -232,6 +237,7 @@
 </template>
 
 <script setup lang="ts">
+const dotLabels = { draft: "Borrador", running: "En proceso", ready: "Previews listos", partial: "Previews parciales", failed: "Falló la generación", unknown: "Resultado incierto" }
 import AppButton from '~/components/base/AppButton.vue'
 import AppSelect from '~/components/base/AppSelect.vue'
 import StudioConceptCard from '~/components/studio/StudioConceptCard.vue'
@@ -244,6 +250,7 @@ import { canDiscardBadStudioConcept, sortConceptsByReview, studioConceptReviewSt
 import { studioStyleGoodImageCount } from '#shared/studio-creative-styles'
 
 const {
+  dotState,
   pausedCreativeStyles, stylePauseSaving, setCreativeStylePaused,
   discardBadConcepts, discardingBadConcepts, discardBadError,
   reviewTotalPending, reviewScope, reviewHasLatestBatch, setReviewScope,

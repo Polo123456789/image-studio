@@ -24,6 +24,7 @@ const defaultBrief = (): StudioBriefPayload => ({
 
 export function useStudioSession() {
   const regenerationTasks = useState<StudioRegenerationTask[]>('studio-regeneration-tasks', () => [])
+  const dotState = useState<StudioProject['dotState']>('studio-dot-state', () => null)
   const projectSlug = useState<string>('studio-project-slug', () => '')
   const brief = useState<StudioBriefPayload>('studio-brief', defaultBrief)
   const concepts = useState<StudioConcept[]>('studio-concepts', () => [])
@@ -41,6 +42,7 @@ export function useStudioSession() {
         format.variants.map(variant => [studioReviewKey(concept.id, format.ratio, variant.id), variant.reviewRating ?? null])
       )))
     }
+    dotState.value = project.dotState ?? null
     projectSlug.value = project.slug
     brief.value = project.brief
     concepts.value = project.concepts
@@ -49,6 +51,7 @@ export function useStudioSession() {
   }
 
   function clearProject() {
+    dotState.value = null
     projectSlug.value = ''
     brief.value = defaultBrief()
     concepts.value = []
@@ -59,6 +62,7 @@ export function useStudioSession() {
   }
 
   return {
+    dotState,
     regenerationTasks,
     projectSlug,
     brief,

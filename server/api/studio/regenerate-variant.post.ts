@@ -1,3 +1,4 @@
+import { guardDotProject } from '../../utils/dot/guards'
 import type { StudioConceptMutationResponse, StudioRegenerateVariantPayload } from '../../../shared/types/studio'
 
 import {
@@ -12,6 +13,7 @@ import { generateStoredFinalImageResult } from '../../utils/studio-generation'
 
 export default defineEventHandler(async (event): Promise<StudioConceptMutationResponse> => {
   const payload = await readBody<StudioRegenerateVariantPayload>(event)
+  guardDotProject(payload.projectSlug, 'locked')
   if (payload.fromReview !== undefined && typeof payload.fromReview !== 'boolean') {
     throw createError({ statusCode: 400, statusMessage: 'La solicitud de regeneración es inválida.' })
   }

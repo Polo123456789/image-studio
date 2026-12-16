@@ -8,7 +8,10 @@ import * as schema from './schema'
 export const sqliteFilePath = resolve(process.cwd(), process.env.IMAGE_STUDIO_DB_PATH || 'server/db/local.db')
 
 function createSqliteConnection() {
-  return new Database(sqliteFilePath)
+  const connection = new Database(sqliteFilePath)
+  connection.pragma('foreign_keys = ON')
+  connection.pragma('busy_timeout = 5000')
+  return connection
 }
 
 function createDrizzleClient(connection: Database.Database) {
@@ -59,3 +62,6 @@ export function resetDbConnection() {
   closeDbConnection()
   reopenDbConnection()
 }
+
+// Always resolve the current connection, including after backup restoration.
+export function getSqliteConnection() { return sqlite }

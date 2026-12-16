@@ -1,3 +1,8 @@
+import { eq } from 'drizzle-orm'
+import { db } from '../db/client'
+import { creativeStyles as creativeStylesTable } from '../db/schema'
+import type { DotExecutionPolicy } from './dot/policy'
+import { fidelityInstruction } from './dot/contract'
 import { readFile } from 'node:fs/promises'
 
 import { GoogleGenAI, Type } from '@google/genai'
@@ -16,7 +21,7 @@ const conceptModel = 'gemini-4-neon'
 const styleGuideModel = 'gemini-3.8-flash'
 const imageModel = 'gemini-nano-banana-2.1'
 
-function getClient() {
+function getClient(policy?: DotExecutionPolicy) {
   const settings = getServerAppSettings()
   const apiKey = settings.geminiApiKey || process.env.GEMINI_API_KEY
 
@@ -27,7 +32,7 @@ function getClient() {
     })
   }
 
-  return new GoogleGenAI({ apiKey })
+  return new GoogleGenAI({ apiKey, ...(policy ? { httpOptions: { timeout: 240_000, retryOptions: { attempts: 1 } } } : {}) })
 }
 
 function mapResolution(resolution: string): '1K' | '2K' | '4K' {
@@ -89,9 +94,9 @@ function normalizeCreativeStyleSelection(
   return seed
 }
 
-function buildCreativePrompt(payload: StudioBriefPayload, creativeStyles: ReturnType<typeof getActiveCreativeStyles>, selectedGuide: ReturnType<typeof getStyleGuidesByIds>[number] | undefined): string {
+function buildCreativePrompt(payload: StudioBriefPayload, creativeStyles: ReturnType<typeof getActiveCreativeStyles>, selectedGuide: ReturnType<typeof getStyleGuidesByIds>[number] | undefined, policy?: DotExecutionPolicy): string {
   const settings = getAppSettings()
-  const selectedAssets = getAssetsByIds(Array.isArray(payload.assetIds) ? payload.assetIds : [])
+  const selectedAssets = policy ? policy.snapshots.map(s => ({ ...s.asset, fileUrl: '' })) : getAssetsByIds(Array.isArray(payload.assetIds) ? payload.assetIds : [])
   const shuffledCreativeStyles = shuffleArray(creativeStyles)
   const styleGuideSection = selectedGuide
     ? `Guia de estilo aplicada: ${selectedGuide.name}${selectedGuide.brandName ? ` (${selectedGuide.brandName})` : ' (Global)'}: ${selectedGuide.content}`
@@ -130,6 +135,7 @@ function buildCreativePrompt(payload: StudioBriefPayload, creativeStyles: Return
 
   return [
     settings.conceptGeneratorPrompt,
+    ...(policy ? [fidelityInstruction] : []),
     `Genera ${payload.conceptCount} conceptos visuales distintos para una campana publicitaria.`,
     `Para cada concepto debes entregar prompts especificos para estos ratios: ${payload.aspectRatios.join(', ')}.`,
     `El concepto debe mantenerse consistente entre ratios; solo adapta composicion y distribucion para cada formato.`,
@@ -310,9 +316,9 @@ export async function reverseEngineerStyleGuide(files: File[], description: stri
   return text
 }
 
-export async function generateConceptSeeds(payload: StudioBriefPayload, pausedStyleIds: number[] = []): Promise<StudioConceptSeed[]> {
+export async function generateConceptSeeds(payload: StudioBriefPayload, pausedStyleIds: number[] = [], policy?: DotExecutionPolicy): Promise<StudioConceptSeed[]> {
   try {
-    const creativeStyles = availableStudioCreativeStyles(getActiveCreativeStyles(), pausedStyleIds)
+    const creativeStyles = availableStudioCreativeStyles(policy ? db.select().from(creativeStylesTable).where(eq(creativeStylesTable.isActive, true)).all().map(s => ({ ...s, referenceImageUrl: s.referenceImagePath, createdAt: s.createdAt.toISOString(), updatedAt: s.updatedAt.toISOString() })) : getActiveCreativeStyles(), pausedStyleIds)
     const legacyStyleGuideIds = Array.isArray(payload.styleGuideIds) ? payload.styleGuideIds : []
     const selectedGuide = getStyleGuidesByIds(payload.styleGuideId ? [payload.styleGuideId] : legacyStyleGuideIds.slice(0, 1))[0]
     const hasGuide = Boolean(selectedGuide)
@@ -322,7 +328,7 @@ export async function generateConceptSeeds(payload: StudioBriefPayload, pausedSt
     if (!hasGuide && pausedStyleIds.length && !creativeStyles.length) {
       throw createError({ statusCode: 409, statusMessage: 'No quedan estilos disponibles en esta campaña. Reactiva alguno antes de generar conceptos.' })
     }
-    const ai = getClient()
+    const ai = getClient(policy)
     const activeCreativeStyleIds = new Set(creativeStyles.map((style) => style.id))
 
     const variantPromptProperties = Object.fromEntries(payload.aspectRatios.map((ratio) => [ratio, {
@@ -332,8 +338,9 @@ export async function generateConceptSeeds(payload: StudioBriefPayload, pausedSt
 
     const response = await ai.models.generateContent({
       model: conceptModel,
-      contents: buildCreativePrompt(payload, creativeStyles, selectedGuide),
+      contents: policy ? { parts: [{ text: buildCreativePrompt(payload, creativeStyles, selectedGuide, policy) }, ...policy.snapshots.map(s => ({ inlineData: s.inlineData }))] } : buildCreativePrompt(payload, creativeStyles, selectedGuide),
       config: {
+        ...(policy ? { abortSignal: policy.signal } : {}),
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.ARRAY,
@@ -371,7 +378,7 @@ export async function generateConceptSeeds(payload: StudioBriefPayload, pausedSt
       parsed = JSON.parse(text) as StudioConceptSeed[]
     }
     catch (error) {
-      logServerError('[gemini.concepts.invalid-json]', error, { model: conceptModel })
+      if (!policy) logServerError('[gemini.concepts.invalid-json]', error, { model: conceptModel })
       throw createError({ statusCode: 502, statusMessage: 'Gemini devolvio una respuesta de conceptos con JSON invalido.' })
     }
     if (!Array.isArray(parsed)) {
@@ -384,6 +391,10 @@ export async function generateConceptSeeds(payload: StudioBriefPayload, pausedSt
     return parsed.map((seed) => normalizeCreativeStyleSelection(payload, seed, activeCreativeStyleIds, hasGuide))
   }
   catch (error) {
+    if (policy) {
+      if (error && typeof error === 'object' && 'statusCode' in error && error.statusCode === 502) Object.assign(error, { dotKnownFailure: true })
+      throw error
+    }
     logServerError('[gemini.concepts.failed]', error, {
       model: conceptModel,
       conceptCount: payload.conceptCount,
@@ -399,12 +410,12 @@ export async function generateConceptSeeds(payload: StudioBriefPayload, pausedSt
   }
 }
 
-export async function generateFinalImage(prompt: string, aspectRatio: string, resolution: string, assetIds: number[] = [], referenceImageUrl?: string) {
-  const ai = getClient()
+export async function generateFinalImage(prompt: string, aspectRatio: string, resolution: string, assetIds: number[] = [], referenceImageUrl?: string, policy?: DotExecutionPolicy) {
+  const ai = getClient(policy)
   const mappedResolution = mapResolution(resolution)
-  const assetInlineData = await getAssetInlineDataByIds(assetIds)
+  const assetInlineData = policy ? policy.snapshots : await getAssetInlineDataByIds(assetIds)
 
-  console.info('[gemini.final.request]', {
+  if (!policy) console.info('[gemini.final.request]', {
     model: imageModel,
     aspectRatio,
     resolution,
@@ -441,6 +452,7 @@ export async function generateFinalImage(prompt: string, aspectRatio: string, re
         ]
       },
       config: {
+        ...(policy ? { abortSignal: policy.signal } : {}),
         responseModalities: ['IMAGE'],
         imageConfig: {
           aspectRatio,
@@ -450,15 +462,17 @@ export async function generateFinalImage(prompt: string, aspectRatio: string, re
     })
   }
 
-  const response = await requestImage(buildImagePrompt(prompt, assetIds))
+  if (policy) { policy.assertActive(); if (resolution !== '1K' || referenceImageUrl) throw new Error('Invalid preview policy') }
+  const response = await requestImage(policy ? [getAppSettings().imageGeneratorPrompt, fidelityInstruction, ...policy.snapshots.map(s => JSON.stringify(s.asset)), prompt].join('\n') : buildImagePrompt(prompt, assetIds))
 
-  console.info('[gemini.final.response]', JSON.stringify(summarizeGenerateContentResponse(response), null, 2))
+  if (!policy) console.info('[gemini.final.response]', JSON.stringify(summarizeGenerateContentResponse(response), null, 2))
 
   const image = extractInlineImage(response)
 
   if (!image) {
-    console.error('[gemini.final.no-image]', JSON.stringify(summarizeGenerateContentResponse(response), null, 2))
+    if (!policy) console.error('[gemini.final.no-image]', JSON.stringify(summarizeGenerateContentResponse(response), null, 2))
 
+    if (policy) throw Object.assign(new Error('No preview'), { dotKnownFailure: true })
     throw createError({
       statusCode: 502,
       statusMessage: 'Gemini did not return final image bytes'

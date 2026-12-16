@@ -39,6 +39,11 @@
         {{ loadError }}
       </div>
 
+      <div v-else-if="dotState" class="rounded-lg border border-border bg-surface p-6 text-sm text-text">
+        El brief inicial de esta campaña Dot es permanente.
+        <p class="mt-3 whitespace-pre-wrap text-text-muted">{{ brief.plainBrief }}</p>
+        <NuxtLink :to="`/studio/${slug}/concepts`" class="mt-4 inline-block text-accent">Ver previews y estado</NuxtLink>
+      </div>
       <form v-else class="space-y-12" @submit.prevent="handleBriefSubmit">
         <nav aria-label="Secciones del brief" class="grid grid-cols-3 gap-2 lg:hidden">
           <button v-for="(label, index) in ['1. Brief', '2. Referencias', '3. Salida']" :key="label" type="button" :disabled="isSaving" :aria-current="briefStep === index + 1 ? 'step' : undefined" class="rounded-lg border px-2 text-xs" :class="briefStep === index + 1 ? 'border-accent bg-accent/10 text-accent' : 'border-border text-text-muted'" @click="briefStep = index + 1">{{ label }}</button>
@@ -259,7 +264,7 @@ import {
 } from '~/utils/studio-brief'
 
 const route = useRoute()
-const { brief, setProject } = useStudioSession()
+const { brief, dotState, setProject } = useStudioSession()
 const { data: styleGuideData } = await useFetch<StyleGuidesResponse>('/api/style-guides')
 const { data: creativeStyleData } = await useFetch<CreativeStylesResponse>('/api/creative-styles')
 const { data: assetData, refresh: refreshAssets } = await useFetch<AssetsResponse>('/api/assets')

@@ -1,0 +1,51 @@
+import { afterEach, expect, mock, test } from 'bun:test'
+import { computed, effectScope, nextTick, ref, watch } from 'vue'
+import type { StudioDotState } from '../../shared/types/studio'
+import * as generation from '../../shared/utils/studio-generation'
+import * as exports from '../../shared/studio-export'
+import { useStudioReview } from './useStudioReview'
+
+mock.module('#shared/utils/studio-generation', () => generation)
+mock.module('#shared/studio-export', () => exports)
+const { useStudioConceptEditor } = await import('./useStudioConceptEditor')
+const names = ['ref', 'computed', 'watch', 'nextTick', 'useRoute', 'useRouter', 'useNotifications', 'useStudioRegenerations', 'useStudioSession', 'useStudioReview', '$fetch']
+const originals = Object.fromEntries(names.map(k => [k, Reflect.get(globalThis, k)]))
+afterEach(() => { for (const name of names) Reflect.set(globalThis, name, originals[name]) })
+
+async function open(state: StudioDotState | null, discarded = false) {
+  const calls: string[] = []
+  const session = {
+    dotState: ref(state), projectSlug: ref('campaign'),
+    brief: ref({ projectName: 'Campaña', resolution: '4K alta calidad', conceptCount: 2, goal: 'Ventas', mediaChannels: ['Instagram Feed'], aspectRatios: ['4:5'] }),
+    concepts: ref([]), pausedCreativeStyles: ref([]), hasGeneratedConcepts: ref(discarded), confirmedReviewRatings: ref({}),
+    isGeneratingConcepts: ref(false), generationMessage: ref(''), setProject: () => {}
+  }
+  Object.assign(globalThis, { ref, computed, watch, nextTick, useStudioReview,
+    useRoute: () => ({ params: {}, query: { retryRegeneration: 'retry-intent' } }), useRouter: () => ({ replace: async () => {} }),
+    useNotifications: () => ({ notify: async () => {}, requestPermission: async () => {} }),
+    useStudioRegenerations: () => ({ regenerationTasks: ref([]), runRegeneration: async () => { calls.push('generation-task') } }),
+    useStudioSession: () => session,
+    $fetch: async (url: string) => { calls.push(url); return { concepts: [] } }
+  })
+  const scope = effectScope()
+  const editor = await scope.run(() => useStudioConceptEditor())!
+  await nextTick()
+  return { calls, editor, scope }
+}
+
+test.each(['draft', 'running', 'ready', 'partial', 'failed', 'unknown'] as StudioDotState[])('opening empty/discarded Dot %s never generates or retries', async state => {
+  for (const discarded of [false, true]) {
+    const { calls, editor, scope } = await open(state, discarded)
+    await editor.generateMoreConcepts()
+    await editor.regenerateVariant('missing')
+    await editor.generatePendingFormats('missing')
+    expect(calls).toEqual([])
+    expect(editor.pending.value).toBe(false)
+    scope.stop()
+  }
+})
+test('ordinary empty project retains automatic initial generation', async () => {
+  const { calls, scope } = await open(null)
+  expect(calls).toContain('/api/studio/concepts')
+  scope.stop()
+})

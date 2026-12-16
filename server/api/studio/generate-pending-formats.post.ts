@@ -1,3 +1,4 @@
+import { guardDotProject } from '../../utils/dot/guards'
 import type {
   StudioConceptMutationResponse,
   StudioGeneratePendingFormatsPayload
@@ -9,6 +10,7 @@ import { generateStoredFinalImageResult } from '../../utils/studio-generation'
 
 export default defineEventHandler(async (event): Promise<StudioConceptMutationResponse> => {
   const payload = await readBody<StudioGeneratePendingFormatsPayload>(event)
+  guardDotProject(payload.projectSlug, 'locked')
   const project = getStudioProjectBySlug(payload.projectSlug)
   const generation = getStudioExplorationSettings(project.brief.resolution)
   const concept = project.concepts.find((item) => item.id === payload.conceptId)

@@ -1,3 +1,4 @@
+import { guardDotProject } from '../../../../../utils/dot/guards'
 import type { StudioAppendConceptsPayload, StudioConceptResponse } from '../../../../../../shared/types/studio'
 
 import { generateConceptSeeds } from '../../../../../utils/gemini'
@@ -7,6 +8,7 @@ import { appendStudioConcepts, getStudioProjectBySlug } from '../../../../../uti
 
 export default defineEventHandler(async (event): Promise<StudioConceptResponse> => {
   const slug = requireSlugParam(event)
+  guardDotProject(slug)
   const payload = await readBody<StudioAppendConceptsPayload>(event)
   const project = getStudioProjectBySlug(slug)
   const brief = project.brief
