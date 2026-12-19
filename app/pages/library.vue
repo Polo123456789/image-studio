@@ -202,6 +202,7 @@ const selectedVersionId = ref<string | null>(null)
 const searchQuery = ref('')
 const sortMode = ref<'recent' | 'versions' | 'project'>('recent')
 let libraryRequestSequence = 0
+let detailRequestSequence = 0
 
 await loadLibrary()
 
@@ -262,19 +263,21 @@ function currentVersion(image: LibraryImageItem, id: string | null = image.curre
 }
 
 async function openDetail(image: LibraryImageItem) {
+  const requestId = ++detailRequestSequence
   detailErrorMessage.value = ''
   selectedVersionId.value = image.currentVersionId
   selectedImage.value = image
   try {
     const response = await $fetch<LibraryImageDetailResponse>(`/api/library/images/${image.id}`)
-    if (selectedImage.value?.id === image.id) selectedImage.value = response.image
+    if (requestId === detailRequestSequence) selectedImage.value = response.image
   }
   catch (error) {
-    if (selectedImage.value?.id === image.id) detailErrorMessage.value = getRequestErrorMessage(error, 'No pudimos cargar el historial de esta imagen.')
+    if (requestId === detailRequestSequence) detailErrorMessage.value = getRequestErrorMessage(error, 'No pudimos cargar el historial de esta imagen.')
   }
 }
 
 function closeDetail() {
+  detailRequestSequence++
   selectedVersionId.value = null
   selectedImage.value = null
   detailErrorMessage.value = ''
