@@ -400,18 +400,7 @@ async function exportBackup() {
       throw new Error('No se pudo preparar el backup completo.')
     }
 
-    const objectUrl = URL.createObjectURL(blob)
-    const contentDisposition = response.headers.get('content-disposition') || ''
-    const fileNameMatch = contentDisposition.match(/filename="([^"]+)"/i)
-    const fileName = fileNameMatch?.[1] || 'image-studio-backup.zip'
-    const link = document.createElement('a')
-
-    link.href = objectUrl
-    link.download = fileName
-    document.body.appendChild(link)
-    link.click()
-    link.remove()
-    URL.revokeObjectURL(objectUrl)
+    downloadBlob(blob, response.headers, 'image-studio-backup.zip')
 
     backupFeedback.value = 'Backup exportado.'
     backupFeedbackTone.value = 'success'

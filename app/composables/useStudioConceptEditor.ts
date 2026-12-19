@@ -868,19 +868,7 @@ export async function useStudioConceptEditor() {
 				throw new Error("No se pudo preparar el ZIP de exportacion.");
 			}
 
-			const objectUrl = URL.createObjectURL(blob);
-			const contentDisposition =
-				response.headers.get("content-disposition") || "";
-			const fileNameMatch = contentDisposition.match(/filename="([^"]+)"/i);
-			const fileName = fileNameMatch?.[1] || "conceptos.zip";
-			const link = document.createElement("a");
-
-			link.href = objectUrl;
-			link.download = fileName;
-			document.body.appendChild(link);
-			link.click();
-			link.remove();
-			URL.revokeObjectURL(objectUrl);
+			downloadBlob(blob, response.headers, "conceptos.zip");
 		} catch (error) {
 			sessionError.value = await getDownloadErrorMessage(error, "No pudimos exportar las imagenes activas del studio.");
 		} finally {

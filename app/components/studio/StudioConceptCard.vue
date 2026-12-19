@@ -419,39 +419,20 @@ const props = defineProps<{
 
 const reviewSummary = computed(() => studioConceptReviewSummary(props.concept))
 const reviewStatus = computed(() => reviewSummary.value.status)
-const sizeMenuOpen = ref(false)
-const sizeControl = ref<HTMLElement | null>(null)
-const sizeToggle = ref<HTMLButtonElement | null>(null)
+const {
+  open: sizeMenuOpen, control: sizeControl, toggle: sizeToggle, closeMenu: closeSizeMenu
+} = useStudioActionMenu(() => [props.concept.id, props.concept.selectedRatio, props.activeVariant?.id, props.generationBusy])
 const availableSizes = computed(() => {
   const currentSize = props.activeVariant?.label.match(/\b(1K|2K|4K)\b/)?.[1]
     || (props.activeVariant?.mode === 'preview' ? '1K' : undefined)
   return (['1K', '2K', '4K'] as const).filter(size => size !== currentSize)
 })
 
-function closeSizeMenu(restoreFocus = false) {
-  sizeMenuOpen.value = false
-  if (restoreFocus) sizeToggle.value?.focus()
-}
-
 function regenerateAtSize(size: '1K' | '2K' | '4K') {
   if (props.dotState === 'running' || props.generationBusy || !availableSizes.value.includes(size)) return
   closeSizeMenu(true)
   emit('regenerate', props.concept.id, size)
 }
-
-function onOutsideInteraction(event: Event) {
-  if (event.target instanceof Node && !sizeControl.value?.contains(event.target)) closeSizeMenu()
-}
-
-watch(() => [props.concept.id, props.concept.selectedRatio, props.activeVariant?.id, props.generationBusy], () => closeSizeMenu())
-onMounted(() => {
-  document.addEventListener('pointerdown', onOutsideInteraction)
-  document.addEventListener('focusin', onOutsideInteraction)
-})
-onBeforeUnmount(() => {
-  document.removeEventListener('pointerdown', onOutsideInteraction)
-  document.removeEventListener('focusin', onOutsideInteraction)
-})
 
 const previewNeedsRegeneration = computed(() => props.activeVariant?.mode === 'preview' && props.promptDraft !== props.activeVariant.prompt)
 
