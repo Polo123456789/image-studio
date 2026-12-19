@@ -59,56 +59,21 @@
           </div>
         </section>
 
-        <section :class="mobileSettingsSection === 'conceptGeneratorPrompt' ? '' : 'hidden lg:block'" class="overflow-hidden rounded-2xl border border-border bg-surface shadow-sm">
+        <section v-for="section in promptSections" :key="section.key" :class="mobileSettingsSection === section.key ? '' : 'hidden lg:block'" class="overflow-hidden rounded-2xl border border-border bg-surface shadow-sm">
           <div class="border-b border-border px-6 py-5">
             <p class="font-mono text-[10px] uppercase tracking-[0.25em] text-accent">Prompt base</p>
-            <h3 class="mt-2 text-xl text-text">Generador de conceptos</h3>
+            <h3 class="mt-2 text-xl text-text">
+              {{ section.title }}
+            </h3>
             <p class="mt-2 max-w-2xl text-sm leading-6 text-text-muted">
-              Se antepone a la instruccion dinamica del brief cuando Gemini redacta la tanda inicial de conceptos y prompts por formato.
+              {{ section.description }}
             </p>
           </div>
-
           <div class="px-6 py-6">
             <AppTextarea
-              v-model="form.conceptGeneratorPrompt"
-              :rows="8"
-              placeholder="Define el rol, tono y criterios del generador de conceptos."
-            ></AppTextarea>
-          </div>
-        </section>
-
-        <section :class="mobileSettingsSection === 'imageGeneratorPrompt' ? '' : 'hidden lg:block'" class="overflow-hidden rounded-2xl border border-border bg-surface shadow-sm">
-          <div class="border-b border-border px-6 py-5">
-            <p class="font-mono text-[10px] uppercase tracking-[0.25em] text-accent">Prompt base</p>
-            <h3 class="mt-2 text-xl text-text">Generador de imagenes</h3>
-            <p class="mt-2 max-w-2xl text-sm leading-6 text-text-muted">
-              Se usa como system prompt comun para generar artes antes del prompt visual especifico de cada variante.
-            </p>
-          </div>
-
-          <div class="px-6 py-6">
-            <AppTextarea
-              v-model="form.imageGeneratorPrompt"
-              :rows="8"
-              placeholder="Define el marco base para la generacion visual."
-            ></AppTextarea>
-          </div>
-        </section>
-
-        <section :class="mobileSettingsSection === 'styleGuideReverseEngineeringPrompt' ? '' : 'hidden lg:block'" class="overflow-hidden rounded-2xl border border-border bg-surface shadow-sm">
-          <div class="border-b border-border px-6 py-5">
-            <p class="font-mono text-[10px] uppercase tracking-[0.25em] text-accent">Prompt base</p>
-            <h3 class="mt-2 text-xl text-text">Ingenieria inversa de guias</h3>
-            <p class="mt-2 max-w-2xl text-sm leading-6 text-text-muted">
-              Se usa antes de analizar referencias visuales temporales para convertirlas en una guia de estilo tecnica reutilizable.
-            </p>
-          </div>
-
-          <div class="px-6 py-6">
-            <AppTextarea
-              v-model="form.styleGuideReverseEngineeringPrompt"
-              :rows="12"
-              placeholder="Define la estructura y criterios para reconstruir una guia de estilo desde imagenes de referencia."
+              v-model="form[section.key]"
+              :rows="section.rows"
+              :placeholder="section.placeholder"
             ></AppTextarea>
           </div>
         </section>
@@ -163,7 +128,7 @@
                 <label class="flex-1 cursor-pointer rounded-xl border border-border bg-surface px-4 py-3 transition focus-within:ring-2 focus-within:ring-accent hover:border-danger/35">
                   <span class="block text-sm text-text">Archivo de backup</span>
                   <span class="mt-1 block text-sm text-text-muted">
-                    {{ selectedBackupFileName || 'Selecciona un archivo .zip exportado desde Image Studio' }}
+                    {{ selectedBackupFile?.name || 'Selecciona un archivo .zip exportado desde Image Studio' }}
                   </span>
                   <input class="sr-only" type="file" accept=".zip,application/zip" @change="onBackupFileSelected">
                 </label>
@@ -240,7 +205,7 @@
 
         <div class="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-5">
           <div class="rounded-xl border border-danger/25 bg-danger/8 px-4 py-4 text-sm leading-6 text-text-muted">
-            Escribe <span class="font-mono text-danger">SOBREESCRIBIR</span> para confirmar. El archivo seleccionado es <span class="font-mono text-text">{{ selectedBackupFileName || 'sin archivo' }}</span>.
+            Escribe <span class="font-mono text-danger">SOBREESCRIBIR</span> para confirmar. El archivo seleccionado es <span class="font-mono text-text">{{ selectedBackupFile?.name || 'sin archivo' }}</span>.
           </div>
 
           <div>
@@ -287,9 +252,10 @@
 </template>
 
 <script setup lang="ts">
+import { downloadBlob } from '~/utils/download'
 import type { BackupImportResponse, BackupStatusResponse } from '../../shared/types/backup'
 import type { CreativeStylesResponse } from '../../shared/types/creative-styles'
-import type { AppSettingsResponse } from '../../shared/types/settings'
+import type { AppSettingsPayload, AppSettingsResponse } from '../../shared/types/settings'
 
 import CreativeStylesManager from '~/components/settings/CreativeStylesManager.vue'
 import AppButton from '~/components/base/AppButton.vue'
@@ -301,74 +267,67 @@ const { data, pending } = await useFetch<AppSettingsResponse>('/api/settings')
 const { data: creativeStylesData } = await useFetch<CreativeStylesResponse>('/api/creative-styles')
 const { data: restoreStatus, refresh: refreshRestoreStatus } = await useFetch<BackupStatusResponse>('/api/backup/status')
 
-const form = reactive({
-  geminiApiKey: '',
-  conceptGeneratorPrompt: '',
-  imageGeneratorPrompt: '',
-  styleGuideReverseEngineeringPrompt: ''
-})
+const promptSections = [
+  { key: 'conceptGeneratorPrompt', label: 'Prompt de conceptos', title: 'Generador de conceptos', rows: 8,
+    description: 'Se antepone a la instruccion dinamica del brief cuando Gemini redacta la tanda inicial de conceptos y prompts por formato.',
+    placeholder: 'Define el rol, tono y criterios del generador de conceptos.' },
+  { key: 'imageGeneratorPrompt', label: 'Prompt de imágenes', title: 'Generador de imagenes', rows: 8,
+    description: 'Se usa como system prompt comun para generar artes antes del prompt visual especifico de cada variante.',
+    placeholder: 'Define el marco base para la generacion visual.' },
+  { key: 'styleGuideReverseEngineeringPrompt', label: 'Prompt de ingeniería inversa', title: 'Ingenieria inversa de guias', rows: 12,
+    description: 'Se usa antes de analizar referencias visuales temporales para convertirlas en una guia de estilo tecnica reutilizable.',
+    placeholder: 'Define la estructura y criterios para reconstruir una guia de estilo desde imagenes de referencia.' }
+] as const
 
-const loadedSnapshot = ref({
-  geminiApiKey: '',
-  conceptGeneratorPrompt: '',
-  imageGeneratorPrompt: '',
-  styleGuideReverseEngineeringPrompt: ''
+const loadedSnapshot = computed<AppSettingsPayload>((previous) => {
+  const source = data.value ?? previous
+  return {
+    geminiApiKey: '',
+    conceptGeneratorPrompt: source?.conceptGeneratorPrompt ?? '',
+    imageGeneratorPrompt: source?.imageGeneratorPrompt ?? '',
+    styleGuideReverseEngineeringPrompt: source?.styleGuideReverseEngineeringPrompt ?? ''
+  }
 })
+const form = reactive({ ...loadedSnapshot.value })
 
 const mobileSettingsSection = ref('index')
 const settingsSections = [
   { key: 'geminiApiKey', label: 'Proveedor Gemini' },
-  { key: 'conceptGeneratorPrompt', label: 'Prompt de conceptos' },
-  { key: 'imageGeneratorPrompt', label: 'Prompt de imágenes' },
-  { key: 'styleGuideReverseEngineeringPrompt', label: 'Prompt de ingeniería inversa' },
+  ...promptSections,
   { key: 'creative', label: 'Estilos creativos' },
   { key: 'backup', label: 'Copias de seguridad' },
 ]
-const editableSettingsSection = computed(() => ['geminiApiKey', 'conceptGeneratorPrompt', 'imageGeneratorPrompt', 'styleGuideReverseEngineeringPrompt'].includes(mobileSettingsSection.value))
+const editableSettingsSection = computed(() =>
+  Object.hasOwn(form, mobileSettingsSection.value) ? mobileSettingsSection.value as keyof AppSettingsPayload : null
+)
 const saving = ref(false)
 const feedback = ref('')
 const feedbackTone = ref<'success' | 'error'>('success')
 const exportingBackup = ref(false)
 const restoringBackup = ref(false)
 const selectedBackupFile = ref<File | null>(null)
-const selectedBackupFileName = ref('')
 const backupFeedback = ref('')
 const backupFeedbackTone = ref<'success' | 'error'>('success')
 const isRestoreModalOpen = ref(false)
 const restoreConfirmation = ref('')
 
 watch(data, () => {
-  if (!data.value) {
-    return
-  }
-
-  const nextSnapshot = {
-    geminiApiKey: '',
-    conceptGeneratorPrompt: data.value.conceptGeneratorPrompt,
-    imageGeneratorPrompt: data.value.imageGeneratorPrompt,
-    styleGuideReverseEngineeringPrompt: data.value.styleGuideReverseEngineeringPrompt
-  }
-
-  loadedSnapshot.value = nextSnapshot
-
-  if (!saving.value) {
-    Object.assign(form, nextSnapshot)
+  const snapshot = loadedSnapshot.value
+  if (data.value && !saving.value) {
+    Object.assign(form, snapshot)
   }
 }, { immediate: true, flush: 'sync' })
 
-const canSave = computed(() => {
-  return Boolean(
-    form.conceptGeneratorPrompt.trim()
-    && form.imageGeneratorPrompt.trim()
-    && form.styleGuideReverseEngineeringPrompt.trim()
-  )
-})
+function validPrompts(payload: AppSettingsPayload) {
+  return promptSections.every(({ key }) => payload[key].trim())
+}
 
-const canSaveSection = computed(() => {
-  const section = mobileSettingsSection.value as keyof typeof form
-  const payload = { ...loadedSnapshot.value, ...(editableSettingsSection.value ? { [section]: form[section] } : {}) }
-  return Boolean(payload.conceptGeneratorPrompt.trim() && payload.imageGeneratorPrompt.trim() && payload.styleGuideReverseEngineeringPrompt.trim())
+const sectionPayload = computed(() => {
+  const key = editableSettingsSection.value
+  return key ? { ...loadedSnapshot.value, [key]: form[key] } : loadedSnapshot.value
 })
+const canSave = computed(() => validPrompts(form))
+const canSaveSection = computed(() => validPrompts(sectionPayload.value))
 
 const settingsStateLabel = computed(() => data.value?.hasGeminiApiKey ? 'Activa' : 'Pendiente')
 const settingsStateClass = computed(() => data.value?.hasGeminiApiKey
@@ -385,23 +344,22 @@ function updateCreativeStyles(styles: CreativeStylesResponse['styles']) {
   }
 }
 
+function mobileField() {
+  return window.matchMedia('(max-width: 1023px)').matches ? editableSettingsSection.value : null
+}
+
+function restoreFields(key: keyof AppSettingsPayload | null) {
+  if (key) form[key] = loadedSnapshot.value[key]
+  else Object.assign(form, loadedSnapshot.value)
+}
+
 function resetForm() {
-  if (window.matchMedia('(max-width: 1023px)').matches && editableSettingsSection.value) {
-    const section = mobileSettingsSection.value as keyof typeof form
-    form[section] = loadedSnapshot.value[section]
-    feedback.value = ''
-    return
-  }
-  Object.assign(form, loadedSnapshot.value)
+  restoreFields(mobileField())
   feedback.value = ''
 }
 
 function onBackupFileSelected(event: Event) {
-  const input = event.target as HTMLInputElement | null
-  const file = input?.files?.[0] || null
-
-  selectedBackupFile.value = file
-  selectedBackupFileName.value = file?.name || ''
+  selectedBackupFile.value = (event.target as HTMLInputElement | null)?.files?.[0] ?? null
   backupFeedback.value = ''
 }
 
@@ -442,18 +400,7 @@ async function exportBackup() {
       throw new Error('No se pudo preparar el backup completo.')
     }
 
-    const objectUrl = URL.createObjectURL(blob)
-    const contentDisposition = response.headers.get('content-disposition') || ''
-    const fileNameMatch = contentDisposition.match(/filename="([^"]+)"/i)
-    const fileName = fileNameMatch?.[1] || 'image-studio-backup.zip'
-    const link = document.createElement('a')
-
-    link.href = objectUrl
-    link.download = fileName
-    document.body.appendChild(link)
-    link.click()
-    link.remove()
-    URL.revokeObjectURL(objectUrl)
+    downloadBlob(blob, response.headers, 'image-studio-backup.zip')
 
     backupFeedback.value = 'Backup exportado.'
     backupFeedbackTone.value = 'success'
@@ -504,10 +451,9 @@ async function importBackup() {
 
 async function saveSettings() {
   if (saving.value) return
-  const section = window.matchMedia('(max-width: 1023px)').matches && editableSettingsSection.value
-    ? mobileSettingsSection.value as keyof typeof form : null
-  const payload = section ? { ...loadedSnapshot.value, [section]: form[section] } : { ...form }
-  if (!payload.conceptGeneratorPrompt.trim() || !payload.imageGeneratorPrompt.trim() || !payload.styleGuideReverseEngineeringPrompt.trim()) {
+  const section = mobileField()
+  const payload = section ? sectionPayload.value : form
+  if (!validPrompts(payload)) {
     feedback.value = 'Completa el prompt antes de guardar.'
     feedbackTone.value = 'error'
     return
@@ -524,20 +470,7 @@ async function saveSettings() {
     })
 
     data.value = response
-    if (section) {
-      form[section] = section === 'geminiApiKey' ? '' : response[section]
-    } else Object.assign(form, {
-      geminiApiKey: '',
-      conceptGeneratorPrompt: response.conceptGeneratorPrompt,
-      imageGeneratorPrompt: response.imageGeneratorPrompt,
-      styleGuideReverseEngineeringPrompt: response.styleGuideReverseEngineeringPrompt
-    })
-    loadedSnapshot.value = {
-      geminiApiKey: '',
-      conceptGeneratorPrompt: response.conceptGeneratorPrompt,
-      imageGeneratorPrompt: response.imageGeneratorPrompt,
-      styleGuideReverseEngineeringPrompt: response.styleGuideReverseEngineeringPrompt
-    }
+    restoreFields(section)
     feedback.value = 'Configuracion guardada.'
     feedbackTone.value = 'success'
   }

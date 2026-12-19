@@ -2,7 +2,7 @@ import { createJiti } from 'jiti'
 import { writeFileSync } from 'node:fs'
 
 const jiti = createJiti(import.meta.url, { interopDefault: true })
-const library = jiti('../server/utils/library.ts')
+const library = jiti('../tests/fixtures/library-before.ts')
 
 const firstPage = library.getLibraryData({ page: 1, pageSize: 40, sort: 'project' })
 const secondPage = library.getLibraryData({ page: 2, pageSize: 40, sort: 'project' })

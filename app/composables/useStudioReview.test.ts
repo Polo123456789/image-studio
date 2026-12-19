@@ -318,3 +318,23 @@ test('latest scope keeps reviewing when a disjoint generation result arrives', (
   expect(review.reviewCurrent.value?.variant.id).toBe('first-batch')
   expect(review.reviewAvailable.value.map(e => e.variant.id)).toEqual(['first-batch', 'second-batch'])
 })
+
+test('a delayed rating patches the reloaded version and undo skips removed versions', async () => {
+  const review = setup()
+  await review.reviewRate('good')
+  const gate = deferred()
+  transport(async rating => { await gate.promise; return { rating } })
+  const saving = review.reviewRate('bad')
+  const format = review.concepts.value[0]!.formats[0]!
+  format.variants = [{ ...format.variants[1]!, label: 'Reloaded' }, { ...format.variants[0]!, id: 'other', reviewRating: null }]
+  format.activeVariantId = 'other'
+  gate.resolve()
+  await saving
+  const current = review.concepts.value[0]!.formats[0]!
+  expect(current.activeVariantId).toBe('other')
+  expect(current.variants[0]).toMatchObject({ id: 'old', label: 'Reloaded', reviewRating: 'bad' })
+  expect(review.reviewAvailable.value.map(entry => entry.variant.id)).toEqual(['other'])
+  await review.reviewUndo()
+  expect(review.reviewCurrent.value?.variant.id).toBe('old')
+  expect(review.reviewCanUndo.value).toBe(false)
+})

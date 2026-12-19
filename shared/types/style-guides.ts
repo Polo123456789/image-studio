@@ -24,3 +24,9 @@ export interface StyleGuidesResponse {
 export interface ReverseEngineeredStyleGuideResponse {
   content: string
 }
+
+export interface SelectedFileItem {
+  key: string
+  file: File
+  previewUrl: string
+}

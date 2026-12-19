@@ -1,14 +1,12 @@
 import type { StudioConceptMutationResponse, StudioRegenerateVariantPayload } from '../../../shared/types/studio'
 
 import {
-  addStudioConceptVariant,
   getStudioConceptById,
   getStudioProjectBySlug,
-  markStudioConceptFormatGenerationFailed,
   reviewStudioVariant
 } from '../../utils/studio/repository'
 import { getStudioExplorationSettings } from '../../../shared/utils/studio-generation'
-import { generateStoredFinalImageResult } from '../../utils/studio-generation'
+import { generateStudioVariant } from '../../utils/studio-generation'
 
 export default defineEventHandler(async (event): Promise<StudioConceptMutationResponse> => {
   const payload = await readBody<StudioRegenerateVariantPayload>(event)
@@ -20,7 +18,7 @@ export default defineEventHandler(async (event): Promise<StudioConceptMutationRe
   }
   const project = getStudioProjectBySlug(payload.projectSlug)
   const generation = getStudioExplorationSettings(project.brief.resolution)
-  const storedConcept = getStudioConceptById(payload.projectSlug, payload.conceptId)
+  const storedConcept = getStudioConceptById(project, payload.conceptId)
   const storedFormat = storedConcept.formats.find((format) => format.ratio === payload.ratio)
 
   if (!storedFormat) {
@@ -49,38 +47,12 @@ export default defineEventHandler(async (event): Promise<StudioConceptMutationRe
     })
   }
 
-  const result = await generateStoredFinalImageResult(
-    payload.targetSize || payload.fromReview ? source!.prompt : payload.prompt,
-    payload.ratio,
+  return generateStudioVariant(payload, project.brief.assetIds, {
+    mode,
     resolution,
-    project.brief.assetIds ?? [],
-    {
-      conceptId: payload.conceptId,
-      operation: 'regenerate-variant'
-    },
-    payload.targetSize ? source!.imageUrl : undefined
-  )
-
-  const concept = result.image
-    ? addStudioConceptVariant(
-        payload.projectSlug,
-        payload.conceptId,
-        payload.ratio,
-        mode,
-        payload.targetSize || payload.fromReview ? source!.prompt : payload.prompt,
-        result.image,
-        resolution,
-        payload.fromReview ? source!.id : undefined
-      )
-    : markStudioConceptFormatGenerationFailed(
-        payload.projectSlug,
-        payload.conceptId,
-        payload.ratio,
-        payload.prompt,
-        result.generationError
-      )
-
-  return {
-    concept
-  }
+    prompt: payload.targetSize || payload.fromReview ? source!.prompt : payload.prompt,
+    failurePrompt: payload.prompt,
+    referenceImageUrl: payload.targetSize ? source!.imageUrl : undefined,
+    reviewSourceId: payload.fromReview ? source!.id : undefined
+  })
 })

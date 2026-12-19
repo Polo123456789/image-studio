@@ -1,5 +1,6 @@
+import { slugifyFilePart, supportedImageMimeTypes, unlinkIfPresent, uploadExtension } from './upload-files'
 import { createHash } from 'node:crypto'
-import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { extname, relative, resolve, sep } from 'node:path'
 
 import { GoogleGenAI, Type } from '@google/genai'
@@ -13,7 +14,6 @@ import { getServerAppSettings } from './settings'
 import { uploadsRootDirectory } from './storage-paths'
 
 export const assetsDirectory = resolve(uploadsRootDirectory, 'assets')
-const supportedImageMimeTypes = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif'])
 const assetDescriptionModel = 'gemini-3.5-flash-lite'
 
 export function getAssetRelativeFilePath(storedFileName: string) {
@@ -77,31 +77,8 @@ function normalizeAssetRecord(record: {
   }
 }
 
-function slugifyFilePart(value: string) {
-  return value
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^\w.-]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .toLowerCase()
-}
-
-function getAssetExtension(fileName: string, mimeType: string) {
-  const existingExtension = extname(fileName).toLowerCase()
-
-  if (existingExtension) {
-    return existingExtension
-  }
-
-  if (mimeType === 'image/png') return '.png'
-  if (mimeType === 'image/webp') return '.webp'
-  if (mimeType === 'image/gif') return '.gif'
-
-  return '.jpg'
-}
-
 function buildStoredFileName(hash: string, originalFileName: string, mimeType: string) {
-  return `${hash}${getAssetExtension(originalFileName, mimeType)}`
+  return `${hash}${uploadExtension(originalFileName, mimeType)}`
 }
 
 function ensureBrandExists(brandId: number | null) {
@@ -138,12 +115,6 @@ function parseBrandId(value: string) {
   }
 
   return parsed
-}
-
-function normalizeAssetUpdatePayload(payload: AssetUpdatePayload): AssetUpdatePayload {
-  return {
-    brandId: payload?.brandId ?? null
-  }
 }
 
 function isUniqueHashConstraintError(error: unknown) {
@@ -237,13 +208,14 @@ async function describeAssetWithAi(buffer: Buffer, mimeType: string, originalFil
   }
 }
 
-function getAssetRecordById(id: number) {
-  const record = db.select({
-    asset: assets,
-    brand: brands
-  })
+function assetRecordsQuery() {
+  return db.select({ asset: assets, brand: brands })
     .from(assets)
     .leftJoin(brands, eq(assets.brandId, brands.id))
+}
+
+function getAssetRecordById(id: number) {
+  const record = assetRecordsQuery()
     .where(eq(assets.id, id))
     .get()
 
@@ -258,12 +230,7 @@ function getAssetRecordById(id: number) {
 }
 
 export function getAssets(): AssetsResponse {
-  const assetRows = db.select({
-    asset: assets,
-    brand: brands
-  })
-    .from(assets)
-    .leftJoin(brands, eq(assets.brandId, brands.id))
+  const assetRows = assetRecordsQuery()
     .orderBy(asc(assets.brandId), asc(assets.name), asc(assets.id))
     .all()
 
@@ -278,12 +245,7 @@ export function getAssetsByIds(ids: number[]) {
     return []
   }
 
-  const rows = db.select({
-    asset: assets,
-    brand: brands
-  })
-    .from(assets)
-    .leftJoin(brands, eq(assets.brandId, brands.id))
+  const rows = assetRecordsQuery()
     .where(inArray(assets.id, ids))
     .all()
 
@@ -321,26 +283,9 @@ async function createAssetFromFile(file: File, name: string, brandId: number | n
 
   const buffer = Buffer.from(await file.arrayBuffer())
   const hash = createHash('sha256').update(buffer).digest('hex')
-  const existing = db.query.assets.findFirst({
-    where: eq(assets.hash, hash)
-  }).sync()
-
-  if (existing) {
-    if (existing.brandId !== brandId) {
-      db.update(assets)
-        .set({
-          brandId,
-          updatedAt: new Date()
-        })
-        .where(eq(assets.id, existing.id))
-        .run()
-    }
-
-    return {
-      asset: getAssetRecordById(existing.id),
-      duplicate: true
-    }
-  }
+  const findExisting = () => db.query.assets.findFirst({ where: eq(assets.hash, hash) }).sync()
+  const existing = findExisting()
+  if (existing) return reuseAsset(existing, brandId)
 
   const mimeType = file.type || 'application/octet-stream'
   const originalFileName = file.name || 'asset'
@@ -382,28 +327,9 @@ async function createAssetFromFile(file: File, name: string, brandId: number | n
       throw error
     }
 
-    const concurrentExisting = db.query.assets.findFirst({
-      where: eq(assets.hash, hash)
-    }).sync()
-
-    if (!concurrentExisting) {
-      throw error
-    }
-
-    if (concurrentExisting.brandId !== brandId) {
-      db.update(assets)
-        .set({
-          brandId,
-          updatedAt: new Date()
-        })
-        .where(eq(assets.id, concurrentExisting.id))
-        .run()
-    }
-
-    return {
-      asset: getAssetRecordById(concurrentExisting.id),
-      duplicate: true
-    }
+    const concurrentExisting = findExisting()
+    if (!concurrentExisting) throw error
+    return reuseAsset(concurrentExisting, brandId)
   }
 }
 
@@ -437,20 +363,28 @@ export async function createAssetFromUpload(formData: FormData): Promise<AssetUp
   }
 }
 
+function requireAsset(id: number) {
+  const asset = db.query.assets.findFirst({ where: eq(assets.id, id) }).sync()
+  if (!asset) throw createError({ statusCode: 404, statusMessage: 'Asset not found' })
+  return asset
+}
+
+function setAssetBrand(id: number, brandId: number | null) {
+  db.update(assets)
+    .set({ brandId, updatedAt: new Date() })
+    .where(eq(assets.id, id))
+    .run()
+}
+
+function reuseAsset(existing: typeof assets.$inferSelect, brandId: number | null): AssetUploadItem {
+  if (existing.brandId !== brandId) setAssetBrand(existing.id, brandId)
+  return { asset: getAssetRecordById(existing.id), duplicate: true }
+}
+
 export function updateAsset(id: number, payload: AssetUpdatePayload) {
-  const existing = db.query.assets.findFirst({
-    where: eq(assets.id, id)
-  }).sync()
-
-  if (!existing) {
-    throw createError({
-      statusCode: 404,
-      statusMessage: 'Asset not found'
-    })
-  }
-
-  const normalizedPayload = normalizeAssetUpdatePayload(payload)
-  const brandId = normalizedPayload.brandId === null ? null : Number(normalizedPayload.brandId)
+  requireAsset(id)
+  const value = payload?.brandId ?? null
+  const brandId = value === null ? null : Number(value)
 
   if (!Number.isFinite(brandId) && brandId !== null) {
     throw createError({
@@ -461,41 +395,15 @@ export function updateAsset(id: number, payload: AssetUpdatePayload) {
 
   ensureBrandExists(brandId)
 
-  db.update(assets)
-    .set({
-      brandId,
-      updatedAt: new Date()
-    })
-    .where(eq(assets.id, id))
-    .run()
-
+  setAssetBrand(id, brandId)
   return getAssetRecordById(id)
 }
 
 export async function deleteAsset(id: number) {
-  const existing = db.query.assets.findFirst({
-    where: eq(assets.id, id)
-  }).sync()
-
-  if (!existing) {
-    throw createError({
-      statusCode: 404,
-      statusMessage: 'Asset not found'
-    })
-  }
-
+  const existing = requireAsset(id)
   db.delete(assets)
     .where(eq(assets.id, id))
     .run()
 
-  const absoluteFilePath = resolveAssetFilePath(existing.filePath)
-
-  try {
-    await unlink(absoluteFilePath)
-  }
-  catch (error) {
-    if (!(error instanceof Error) || !('code' in error) || error.code !== 'ENOENT') {
-      throw error
-    }
-  }
+  await unlinkIfPresent(resolveAssetFilePath(existing.filePath))
 }

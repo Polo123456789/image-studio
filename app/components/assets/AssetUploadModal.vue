@@ -250,7 +250,13 @@ function setUploadFiles(files: File[]) {
   }
 }
 
-async function uploadFiles(files: File[]) {
+async function submitUpload() {
+  if (!selectedUploadFiles.value.length) {
+    uploadModalError.value = 'Selecciona al menos un archivo antes de subirlo.'
+    return
+  }
+
+  const files = selectedUploadFiles.value
   const formData = new FormData()
 
   for (const file of files) {
@@ -283,15 +289,6 @@ async function uploadFiles(files: File[]) {
   } finally {
     uploading.value = false
   }
-}
-
-async function submitUpload() {
-  if (!selectedUploadFiles.value.length) {
-    uploadModalError.value = 'Selecciona al menos un archivo antes de subirlo.'
-    return
-  }
-
-  await uploadFiles(selectedUploadFiles.value)
 }
 
 function onFileChange(event: Event) {

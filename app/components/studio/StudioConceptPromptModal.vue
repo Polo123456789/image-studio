@@ -1,13 +1,13 @@
 <template>
-  <AppModal :open="open" label="Editar prompt" @close="$emit('close')">
+  <AppModal :open="Boolean(session.promptModalConceptId)" label="Editar prompt" @close="session.closePromptModal()">
       <div class="flex shrink-0 items-start justify-between gap-4 border-b border-border px-6 py-5">
         <div>
           <p class="font-mono text-[10px] uppercase tracking-[0.25em] text-accent">Editor de prompt</p>
           <h2 class="mt-2 text-lg font-medium text-text">
-            {{ concept?.title }} &middot; {{ concept?.selectedRatio }}
+            {{ session.promptModalConcept?.title }} &middot; {{ session.promptModalConcept?.selectedRatio }}
           </h2>
           <p class="mt-2 text-sm leading-6 text-text-muted">
-            {{ description }}
+            {{ session.promptModalDescription }}
           </p>
         </div>
 
@@ -15,7 +15,7 @@
           type="button"
           aria-label="Cerrar editor de prompt"
           class="rounded border border-border p-1.5 text-text-muted transition hover:border-text-muted hover:text-text"
-          @click="$emit('close')"
+          @click="session.closePromptModal()"
         >
           <svg aria-hidden="true" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>
         </button>
@@ -23,11 +23,10 @@
 
       <div class="min-h-0 flex-1 overflow-y-auto px-6 py-5">
         <AppTextarea
-          :model-value="draft"
+          v-model="session.modalPromptDraft"
           :rows="18"
-          :disabled="!canEdit"
+          :disabled="!session.promptModalFormat"
           placeholder="Describe composicion, texto, tono y montaje."
-          @update:model-value="$emit('update:draft', $event)"
         />
       </div>
 
@@ -35,8 +34,8 @@
         <button
           type="button"
           class="text-xs text-text-muted transition hover:text-text disabled:opacity-40"
-          :disabled="!concept"
-          @click="$emit('reset')"
+          :disabled="!session.promptModalConcept"
+          @click="session.resetPrompt(session.promptModalConceptId || '')"
         >
           Restaurar original
         </button>
@@ -45,15 +44,15 @@
           <button
             type="button"
             class="rounded-lg border border-border px-4 py-2 text-sm text-text-muted transition hover:border-text-muted hover:text-text"
-            @click="$emit('close')"
+            @click="session.closePromptModal()"
           >
             Cancelar
           </button>
 
           <AppButton
             type="button"
-            :disabled="!canEdit"
-            @click="$emit('save')"
+            :disabled="!session.promptModalFormat"
+            @click="session.savePromptModal()"
           >
             Guardar prompt
           </AppButton>
@@ -64,23 +63,10 @@
 
 <script setup lang="ts">
 import AppModal from '~/components/base/AppModal.vue'
-import type { StudioConcept } from '../../../shared/types/studio'
+import type { StudioEditorSession } from '~/composables/useStudioConceptEditor'
 
 import AppButton from '~/components/base/AppButton.vue'
 import AppTextarea from '~/components/base/AppTextarea.vue'
 
-defineProps<{
-  open: boolean
-  concept: StudioConcept | null
-  draft: string
-  description: string
-  canEdit: boolean
-}>()
-
-defineEmits<{
-  close: []
-  reset: []
-  save: []
-  'update:draft': [value: string]
-}>()
+defineProps<{ session: StudioEditorSession }>()
 </script>

@@ -1,7 +1,8 @@
 import { readFile } from 'node:fs/promises'
 
-import { GoogleGenAI, Type } from '@google/genai'
+import { GoogleGenAI, Type, type GenerateContentResponse } from '@google/genai'
 
+import type { CreativeStyleRecord } from '../../shared/types/creative-styles'
 import type { StudioBriefPayload, StudioConceptSeed } from '../../shared/types/studio'
 import { getAssetInlineDataByIds, getAssetsByIds, resolveAssetFilePath } from './assets'
 import { inspectStudioImage, readStoredStudioImage } from './generated-images'
@@ -41,7 +42,7 @@ function mapResolution(resolution: string): '1K' | '2K' | '4K' {
   return '1K'
 }
 
-function shuffleArray<T>(items: T[]) {
+function shuffleArray<T>(items: Iterable<T>) {
   const next = [...items]
 
   for (let index = next.length - 1; index > 0; index -= 1) {
@@ -55,50 +56,37 @@ function shuffleArray<T>(items: T[]) {
   return next
 }
 
+type ActiveStyles = ReadonlyMap<number, CreativeStyleRecord>
+
 function normalizeCreativeStyleSelection(
   payload: StudioBriefPayload,
   seed: StudioConceptSeed,
-  activeCreativeStyleIds: Set<number>
+  styles: ActiveStyles
 ): StudioConceptSeed {
   if (payload.styleGuideId) {
-    return {
-      ...seed,
-      creativeStyleId: null,
-      creativeStyleName: ''
-    }
+    return { ...seed, creativeStyleId: null, creativeStyleName: '' }
   }
-
-  if (payload.creativeStyleId) {
-    return {
-      ...seed,
-      creativeStyleId: payload.creativeStyleId,
-      creativeStyleName: seed.creativeStyleName || ''
-    }
+  if (!payload.creativeStyleId && seed.creativeStyleId && styles.has(seed.creativeStyleId)) {
+    return seed
   }
-
-  if (!seed.creativeStyleId || !activeCreativeStyleIds.has(seed.creativeStyleId)) {
-    return {
-      ...seed,
-      creativeStyleId: null,
-      creativeStyleName: seed.creativeStyleName || ''
-    }
+  return {
+    ...seed,
+    creativeStyleId: payload.creativeStyleId || null,
+    creativeStyleName: seed.creativeStyleName || ''
   }
-
-  return seed
 }
 
-function buildCreativePrompt(payload: StudioBriefPayload): string {
+function buildCreativePrompt(payload: StudioBriefPayload, styles: ActiveStyles): string {
   const settings = getAppSettings()
   const selectedAssets = getAssetsByIds(Array.isArray(payload.assetIds) ? payload.assetIds : [])
-  const creativeStyles = getActiveCreativeStyles()
-  const shuffledCreativeStyles = shuffleArray(creativeStyles)
+  const shuffledCreativeStyles = shuffleArray(styles.values())
   const legacyStyleGuideIds = Array.isArray(payload.styleGuideIds) ? payload.styleGuideIds : []
   const selectedGuide = getStyleGuidesByIds(payload.styleGuideId ? [payload.styleGuideId] : legacyStyleGuideIds.slice(0, 1))[0]
   const styleGuideSection = selectedGuide
     ? `Guia de estilo aplicada: ${selectedGuide.name}${selectedGuide.brandName ? ` (${selectedGuide.brandName})` : ' (Global)'}: ${selectedGuide.content}`
     : 'Guia de estilo aplicada: ninguna.'
   const selectedCreativeStyle = payload.creativeStyleId
-    ? creativeStyles.find((style) => style.id === payload.creativeStyleId) ?? null
+    ? styles.get(payload.creativeStyleId) ?? null
     : null
   const assetSection = selectedAssets.length
     ? `Assets seleccionados: ${selectedAssets.map((asset) => {
@@ -153,7 +141,7 @@ function buildCreativePrompt(payload: StudioBriefPayload): string {
   ].join(' ')
 }
 
-function buildImagePrompt(prompt: string, assetIds: number[] = [], includeAssetReferences = true): string {
+function buildImagePrompt(prompt: string, assetIds: number[] = []): string {
   const settings = getAppSettings()
   const selectedAssets = getAssetsByIds(assetIds)
   const assetSection = selectedAssets.length
@@ -163,38 +151,22 @@ function buildImagePrompt(prompt: string, assetIds: number[] = [], includeAssetR
     ].join('\n')
     : 'Assets de referencia seleccionados: ninguno.'
 
-  return includeAssetReferences
-    ? [settings.imageGeneratorPrompt, assetSection, prompt].join('\n\n')
-    : [settings.imageGeneratorPrompt, prompt].join('\n\n')
+  return [settings.imageGeneratorPrompt, assetSection, prompt].join('\n\n')
 }
 
-function extractInlineImage(response: unknown): { data: string, mimeType: string } | null {
+function extractInlineImage(response: GenerateContentResponse): { data: string, mimeType: string } | null {
   if (!response || typeof response !== 'object') {
     return null
   }
 
-  const responseRecord = response as {
-    data?: string
-    candidates?: Array<{
-      content?: {
-        parts?: Array<{
-          inlineData?: {
-            data?: string
-            mimeType?: string
-          }
-        }>
-      }
-    }>
-  }
-
-  if (responseRecord.data) {
+  if (response.data) {
     return {
-      data: responseRecord.data,
+      data: response.data,
       mimeType: 'image/png'
     }
   }
 
-  for (const candidate of responseRecord.candidates || []) {
+  for (const candidate of response.candidates || []) {
     for (const part of candidate.content?.parts || []) {
       if (part.inlineData?.data) {
         return {
@@ -208,34 +180,17 @@ function extractInlineImage(response: unknown): { data: string, mimeType: string
   return null
 }
 
-function summarizeGenerateContentResponse(response: unknown) {
+function summarizeGenerateContentResponse(response: GenerateContentResponse) {
   if (!response || typeof response !== 'object') {
     return { kind: typeof response }
   }
 
-  const responseRecord = response as {
-    text?: string
-    data?: string
-    candidates?: Array<{
-      finishReason?: string
-      content?: {
-        parts?: Array<{
-          text?: string
-          inlineData?: {
-            data?: string
-            mimeType?: string
-          }
-        }>
-      }
-    }>
-  }
-
   return {
-    topLevelKeys: Object.keys(responseRecord),
+    topLevelKeys: Object.keys(response),
     hasText: false,
-    hasData: Boolean(responseRecord.data),
-    dataLength: responseRecord.data?.length || 0,
-    candidates: (responseRecord.candidates || []).map((candidate, candidateIndex) => ({
+    hasData: Boolean(response.data),
+    dataLength: response.data?.length || 0,
+    candidates: (response.candidates || []).map((candidate, candidateIndex) => ({
       candidateIndex,
       finishReason: candidate.finishReason || null,
       parts: (candidate.content?.parts || []).map((part, partIndex) => ({
@@ -314,7 +269,8 @@ export async function reverseEngineerStyleGuide(files: File[], description: stri
 export async function generateConceptSeeds(payload: StudioBriefPayload): Promise<StudioConceptSeed[]> {
   try {
     const ai = getClient()
-    const activeCreativeStyleIds = new Set(getActiveCreativeStyles().map((style) => style.id))
+    // Validate suggestions against the exact catalog shown to this request.
+    const styles = new Map(getActiveCreativeStyles().map(style => [style.id, style]))
 
     const variantPromptProperties = Object.fromEntries(payload.aspectRatios.map((ratio) => [ratio, {
       type: Type.STRING,
@@ -323,7 +279,7 @@ export async function generateConceptSeeds(payload: StudioBriefPayload): Promise
 
     const response = await ai.models.generateContent({
       model: conceptModel,
-      contents: buildCreativePrompt(payload),
+      contents: buildCreativePrompt(payload, styles),
       config: {
         responseMimeType: 'application/json',
         responseSchema: {
@@ -369,7 +325,7 @@ export async function generateConceptSeeds(payload: StudioBriefPayload): Promise
       throw createError({ statusCode: 502, statusMessage: 'Gemini devolvio una respuesta de conceptos invalida.' })
     }
 
-    return parsed.map((seed) => normalizeCreativeStyleSelection(payload, seed, activeCreativeStyleIds))
+    return parsed.map((seed) => normalizeCreativeStyleSelection(payload, seed, styles))
   }
   catch (error) {
     logServerError('[gemini.concepts.failed]', error, {

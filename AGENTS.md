@@ -3,8 +3,10 @@
 ## Workflow
 
 - Use Bun. Verified repo scripts: `bun install`, `bun run dev`, `bun run build`, `bun run preview`, `bun run db:generate`, `bun run db:migrate`, `bun run db:studio`.
-- `bun run build` is the only full-project verification script currently configured.
-- There is no `test` script, `lint` script, CI workflow, pre-commit config, or repo-local `opencode.json`.
+- Configured checks are `bun test --timeout 30000`, `bun run build`, and `bun run typecheck`; run all three for full verification.
+- In this Codex container, first run `source /workspace/.cloud-tools/sqlite3/activate.sh` in each fresh shell. This adds Bun 1.3.14 and a genuine isolated Debian SQLite CLI to PATH, with its matching isolated library. Do not replace sqlite3 with a test stub or wrapper.
+- The current-installation tests require the real sqlite3 CLI. Legacy upgrade/conversion commands and their exclusive tests were retired on the bold branch; fresh installation uses `bun run db:migrate` to initialize the canonical document workspace. Older normalized backup formats are deliberately unsupported on this experimental branch. CLI provenance is documented in `docs/code-reduction/ROUND-12.md`.
+- There is no `lint` script, CI workflow, pre-commit config, or repo-local `opencode.json`.
 - `.nuxt/` and `.output/` are generated artifacts; do not edit them directly.
 
 ## App Shape
@@ -21,7 +23,7 @@
 - Drizzle schema source is `server/db/schema.ts`; generated migrations go in `server/db/migrations/`.
 - Open the database through `server/db/client.ts`.
 - When changing the schema, keep `server/db/schema.ts` and `server/db/migrations/` in sync by running `bun run db:generate` then `bun run db:migrate`.
-- Studio project briefs are stored as serialized JSON in `studio_projects.brief`; concepts, formats, and variants are normalized across `studio_concepts`, `studio_concept_formats`, and `studio_variants`.
+- Projects, briefs, concepts and history are stored in `project_documents`; `document_format_order` and `document_variant_order` preserve identity lifetime and global ordering. The five catalog tables share this same connection. Normalized code under tests/fixtures is an independent test oracle only.
 - Uploaded asset files live in `public/uploads/assets`; the DB stores the public URL (`/uploads/assets/...`) in `assets.file_path`.
 
 ## Gemini And Settings

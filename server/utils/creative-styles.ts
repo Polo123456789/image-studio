@@ -1,5 +1,6 @@
-import { mkdir, unlink, writeFile } from "node:fs/promises";
-import { extname, resolve } from "node:path";
+import { slugifyFilePart, supportedImageMimeTypes, unlinkIfPresent, uploadExtension } from "./upload-files";
+import { mkdir, open } from "node:fs/promises";
+import { resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 
 import { asc, eq } from "drizzle-orm";
@@ -20,12 +21,6 @@ export const creativeStyleReferencesDirectory = resolve(
 	uploadsRootDirectory,
 	"creative-styles",
 );
-const supportedCreativeStyleMimeTypes = new Set([
-	"image/jpeg",
-	"image/png",
-	"image/webp",
-	"image/gif",
-]);
 const defaultCreativeStyles = [
 	{
 		name: "Packshot",
@@ -91,32 +86,6 @@ const defaultCreativeStyles = [
 
 function toIsoString(value: Date) {
 	return value.toISOString();
-}
-
-function slugifyFilePart(value: string) {
-	return value
-		.normalize("NFD")
-		.replace(/[\u0300-\u036f]/g, "")
-		.replace(/[^\w.-]+/g, "-")
-		.replace(/^-+|-+$/g, "")
-		.toLowerCase();
-}
-
-function getCreativeStyleReferenceExtension(
-	fileName: string,
-	mimeType: string,
-) {
-	const existingExtension = extname(fileName).toLowerCase();
-
-	if (existingExtension) {
-		return existingExtension;
-	}
-
-	if (mimeType === "image/png") return ".png";
-	if (mimeType === "image/webp") return ".webp";
-	if (mimeType === "image/gif") return ".gif";
-
-	return ".jpg";
 }
 
 function getCreativeStyleReferenceUrl(storedFileName: string) {
@@ -259,31 +228,13 @@ function ensureDefaultCreativeStyles() {
 	});
 }
 
-export function listCreativeStyles(): CreativeStylesResponse {
-	ensureDefaultCreativeStyles();
-
-	const rows = db
-		.select()
-		.from(creativeStyles)
-		.orderBy(
-			asc(creativeStyles.position),
-			asc(creativeStyles.name),
-			asc(creativeStyles.id),
-		)
-		.all();
-
-	return {
-		styles: rows.map(normalizeCreativeStyleRecord),
-	};
-}
-
-export function getActiveCreativeStyles() {
+function readCreativeStyles(activeOnly: boolean) {
 	ensureDefaultCreativeStyles();
 
 	return db
 		.select()
 		.from(creativeStyles)
-		.where(eq(creativeStyles.isActive, true))
+		.where(activeOnly ? eq(creativeStyles.isActive, true) : undefined)
 		.orderBy(
 			asc(creativeStyles.position),
 			asc(creativeStyles.name),
@@ -293,63 +244,42 @@ export function getActiveCreativeStyles() {
 		.map(normalizeCreativeStyleRecord);
 }
 
-export function createCreativeStyle(payload: CreativeStyleInput) {
+export function listCreativeStyles(): CreativeStylesResponse {
+	return { styles: readCreativeStyles(false) };
+}
+
+export function getActiveCreativeStyles() {
+	return readCreativeStyles(true);
+}
+
+function saveCreativeStyle(payload: CreativeStyleInput, target?: { id: number }) {
+	const style = target ? getCreativeStyleRowById(target.id) : undefined;
 	const normalizedPayload = normalizeCreativeStyleInput(payload);
-
-	ensureCreativeStyleName(normalizedPayload.name);
-
+	ensureCreativeStyleName(normalizedPayload.name, style?.id);
 	const now = new Date();
-	const result = db
-		.insert(creativeStyles)
-		.values({
-			name: normalizedPayload.name,
-			description: normalizedPayload.description,
-			position: normalizedPayload.position ?? getNextCreativeStylePosition(),
-			isActive: normalizedPayload.isActive,
-			createdAt: now,
-			updatedAt: now,
-		})
-		.returning({ id: creativeStyles.id })
-		.get();
+	const values = {
+		...normalizedPayload,
+		position: normalizedPayload.position ?? (style ? style.position : getNextCreativeStylePosition()),
+		updatedAt: now,
+	};
+	if (target) db.update(creativeStyles).set(values).where(eq(creativeStyles.id, target.id)).run();
+	const id = target ? target.id : db.insert(creativeStyles).values({ ...values, createdAt: now }).returning({ id: creativeStyles.id }).get().id;
+	return normalizeCreativeStyleRecord(getCreativeStyleRowById(id));
+}
 
-	return normalizeCreativeStyleRecord(getCreativeStyleRowById(result.id));
+export function createCreativeStyle(payload: CreativeStyleInput) {
+	return saveCreativeStyle(payload);
 }
 
 export function updateCreativeStyle(id: number, payload: CreativeStyleInput) {
-	const style = getCreativeStyleRowById(id);
-	const normalizedPayload = normalizeCreativeStyleInput(payload);
-
-	ensureCreativeStyleName(normalizedPayload.name, style.id);
-
-	db.update(creativeStyles)
-		.set({
-			name: normalizedPayload.name,
-			description: normalizedPayload.description,
-			position: normalizedPayload.position ?? style.position,
-			isActive: normalizedPayload.isActive,
-			updatedAt: new Date(),
-		})
-		.where(eq(creativeStyles.id, id))
-		.run();
-
-	return normalizeCreativeStyleRecord(getCreativeStyleRowById(id));
+	return saveCreativeStyle(payload, { id });
 }
 
 export async function deleteCreativeStyle(id: number) {
 	const style = getCreativeStyleRowById(id);
 
 	if (style.referenceImagePath) {
-		try {
-			await unlink(resolveCreativeStyleReferencePath(style.referenceImagePath));
-		} catch (error) {
-			if (
-				!(error instanceof Error) ||
-				!("code" in error) ||
-				error.code !== "ENOENT"
-			) {
-				throw error;
-			}
-		}
+		await unlinkIfPresent(resolveCreativeStyleReferencePath(style.referenceImagePath));
 	}
 
 	db.delete(creativeStyles).where(eq(creativeStyles.id, id)).run();
@@ -365,7 +295,7 @@ export async function uploadCreativeStyleReference(id: number, file: File) {
 		});
 	}
 
-	if (!supportedCreativeStyleMimeTypes.has(file.type || "")) {
+	if (!supportedImageMimeTypes.has(file.type || "")) {
 		throw createError({
 			statusCode: 400,
 			statusMessage: "La referencia debe ser JPG, PNG, WEBP o GIF.",
@@ -374,67 +304,48 @@ export async function uploadCreativeStyleReference(id: number, file: File) {
 
 	const buffer = Buffer.from(await file.arrayBuffer());
 	const fileNameBase = slugifyFilePart(style.name) || `style-${style.id}`;
-	const storedFileName = `${fileNameBase}-${randomUUID()}${getCreativeStyleReferenceExtension(file.name || style.name, file.type)}`;
+	const storedFileName = `${fileNameBase}-${randomUUID()}${uploadExtension(file.name || style.name, file.type)}`;
 	const relativeFilePath = getCreativeStyleReferenceUrl(storedFileName);
-	const absoluteFilePath = resolve(
-		creativeStyleReferencesDirectory,
-		storedFileName,
-	);
-
 	await mkdir(creativeStyleReferencesDirectory, { recursive: true });
-	await writeFile(absoluteFilePath, buffer);
-
-	db.update(creativeStyles)
-		.set({
-			referenceImagePath: relativeFilePath,
-			updatedAt: new Date(),
-		})
-		.where(eq(creativeStyles.id, id))
-		.run();
-
-	if (style.referenceImagePath) {
+	const handle = await open(resolveCreativeStyleReferencePath(relativeFilePath), "wx");
+	try {
 		try {
-			await unlink(resolveCreativeStyleReferencePath(style.referenceImagePath));
-		} catch (error) {
-			if (
-				!(error instanceof Error) ||
-				!("code" in error) ||
-				error.code !== "ENOENT"
-			) {
-				throw error;
-			}
+			await handle.writeFile(buffer);
+		} finally {
+			await handle.close();
 		}
+	} catch (error) {
+		await discardUnusedReference(relativeFilePath);
+		throw error;
 	}
+	return replaceReference(id, relativeFilePath);
+}
 
+async function discardUnusedReference(path: string) {
+	const used = db.query.creativeStyles.findFirst({
+		where: eq(creativeStyles.referenceImagePath, path),
+		columns: { id: true },
+	}).sync();
+	if (!used) await unlinkIfPresent(resolveCreativeStyleReferencePath(path));
+}
+
+async function replaceReference(id: number, referenceImagePath: string | null) {
+	let discard = referenceImagePath;
+	try {
+		discard = db.transaction(() => {
+			const previous = getCreativeStyleRowById(id).referenceImagePath;
+			if (previous !== referenceImagePath) {
+				db.update(creativeStyles).set({ referenceImagePath, updatedAt: new Date() })
+					.where(eq(creativeStyles.id, id)).run();
+			}
+			return previous;
+		}, { behavior: "immediate" });
+	} finally {
+		if (discard) await discardUnusedReference(discard);
+	}
 	return normalizeCreativeStyleRecord(getCreativeStyleRowById(id));
 }
 
-export async function deleteCreativeStyleReference(id: number) {
-	const style = getCreativeStyleRowById(id);
-
-	if (!style.referenceImagePath) {
-		return normalizeCreativeStyleRecord(style);
-	}
-
-	db.update(creativeStyles)
-		.set({
-			referenceImagePath: null,
-			updatedAt: new Date(),
-		})
-		.where(eq(creativeStyles.id, id))
-		.run();
-
-	try {
-		await unlink(resolveCreativeStyleReferencePath(style.referenceImagePath));
-	} catch (error) {
-		if (
-			!(error instanceof Error) ||
-			!("code" in error) ||
-			error.code !== "ENOENT"
-		) {
-			throw error;
-		}
-	}
-
-	return normalizeCreativeStyleRecord(getCreativeStyleRowById(id));
+export function deleteCreativeStyleReference(id: number) {
+	return replaceReference(id, null);
 }

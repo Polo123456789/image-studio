@@ -12,9 +12,9 @@
         </div>
 
         <div class="flex items-center gap-3 text-xs text-text-muted">
-          <span v-if="pagination.totalImages">{{ pagination.totalImages }} {{ pagination.totalImages === 1 ? 'imagen' : 'imagenes' }}</span>
-          <span v-if="totalVersions" class="text-text-muted/50">/</span>
-          <span v-if="totalVersions">{{ totalVersions }} versiones</span>
+          <span v-if="library?.pagination.totalImages">{{ library.pagination.totalImages }} {{ library.pagination.totalImages === 1 ? 'imagen' : 'imagenes' }}</span>
+          <span v-if="library?.totalVersions" class="text-text-muted/50">/</span>
+          <span v-if="library?.totalVersions">{{ library.totalVersions }} versiones</span>
         </div>
       </header>
 
@@ -29,7 +29,7 @@
       </div>
 
       <!-- Empty state -->
-      <div v-else-if="!folders.length" class="rounded-xl border border-dashed border-border bg-surface px-8 py-16 text-center">
+      <div v-else-if="!library?.folders.length" class="rounded-xl border border-dashed border-border bg-surface px-8 py-16 text-center">
         <div class="mx-auto max-w-sm">
           <div class="mx-auto mb-5 flex h-14 w-14 items-center justify-center rounded-2xl bg-surface-2">
             <svg class="h-6 w-6 text-text-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 17a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3.9a2 2 0 0 1-1.69-.9l-.81-1.2a2 2 0 0 0-1.67-.9H8a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2Z" /><path d="M2 8v11a2 2 0 0 0 2 2h14" /></svg>
@@ -64,14 +64,14 @@
               />
             </div>
 
-            <label v-if="collections.length" class="flex min-w-0 items-center gap-2 text-sm text-text-muted">
+            <label v-if="library.collections.length" class="flex min-w-0 items-center gap-2 text-sm text-text-muted">
               <span>Filtro</span>
               <select
                 v-model="selectedCollectionId"
                 class="min-w-0 flex-1 rounded-lg border border-border bg-bg px-3 py-2.5 text-sm text-text outline-none transition focus:border-accent sm:max-w-48"
               >
                 <option :value="null">Todas las colecciones</option>
-                <option v-for="collection in collections" :key="collection.id" :value="collection.id">
+                <option v-for="collection in library.collections" :key="collection.id" :value="collection.id">
                   {{ collection.name }}
                 </option>
               </select>
@@ -102,17 +102,17 @@
         </div>
 
         <!-- Image grid -->
-        <div v-if="!images.length" class="rounded-xl border border-border bg-surface px-6 py-14 text-center text-sm text-text-muted">
+        <div v-if="!library.images.length" class="rounded-xl border border-border bg-surface px-6 py-14 text-center text-sm text-text-muted">
           Sin resultados para este filtro.
         </div>
 
         <div v-else class="grid grid-cols-2 gap-3 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
           <button
-            v-for="image in images"
+            v-for="image in library.images"
             :key="image.id"
             type="button"
             class="group overflow-hidden rounded-xl border text-left transition"
-            :class="selectedImageId === image.id ? 'border-accent/50 ring-1 ring-accent/20' : 'border-border hover:border-accent/30'"
+            :class="selectedImage?.id === image.id ? 'border-accent/50 ring-1 ring-accent/20' : 'border-border hover:border-accent/30'"
             @click="openDetail(image)"
           >
             <div class="relative aspect-square overflow-hidden bg-surface-2">
@@ -147,7 +147,7 @@
           </button>
         </div>
 
-        <div v-if="canLoadMoreImages" class="mt-8 flex justify-center">
+        <div v-if="library.pagination.hasNextPage" class="mt-8 flex justify-center">
           <AppButton :disabled="loadingMore" @click="loadMoreImages()">
             {{ loadingMore ? 'Cargando...' : 'Cargar mas imagenes' }}
           </AppButton>
@@ -182,9 +182,7 @@ const pending = ref(true)
 const loadingMore = ref(false)
 const errorMessage = ref('')
 const detailErrorMessage = ref('')
-const folders = ref<LibraryResponse['folders']>([])
-const collections = ref<LibraryResponse['collections']>([])
-const images = ref<LibraryImageItem[]>([])
+const library = ref<LibraryResponse | null>(null)
 const selectedFolderSlug = ref<string>('all')
 const selectedCollectionId = ref<string | null>(null)
 const projectSelection = computed<string | number | null>({
@@ -193,27 +191,16 @@ const projectSelection = computed<string | number | null>({
 })
 const projectOptions = computed(() => [
   { value: 'all', label: 'Todos los proyectos' },
-  ...folders.value.map((folder) => ({
+  ...(library.value?.folders ?? []).map((folder) => ({
     value: folder.projectSlug,
     label: folder.name,
     hint: String(folder.imageCount)
   }))
 ])
-const selectedImageId = ref<string | null>(null)
+const selectedImage = ref<LibraryImageItem | null>(null)
 const selectedVersionId = ref<string | null>(null)
 const searchQuery = ref('')
 const sortMode = ref<'recent' | 'versions' | 'project'>('recent')
-const totalVersions = ref(0)
-const selectedImageDetail = ref<LibraryImageItem | null>(null)
-const pagination = ref<LibraryResponse['pagination']>({
-  page: 1,
-  pageSize: imagePageSize,
-  totalImages: 0,
-  totalPages: 1,
-  hasPreviousPage: false,
-  hasNextPage: false
-})
-
 let libraryRequestSequence = 0
 
 await loadLibrary()
@@ -237,11 +224,9 @@ async function loadLibrary(page = 1, append = false) {
       }
     })
     if (requestId !== libraryRequestSequence) return
-    folders.value = response.folders
-    collections.value = response.collections
-    images.value = append ? [...images.value, ...response.images] : response.images
-    pagination.value = response.pagination
-    totalVersions.value = response.totalVersions
+    library.value = append && library.value
+      ? { ...response, images: [...library.value.images, ...response.images] }
+      : response
   }
   catch (error) {
     if (requestId === libraryRequestSequence) errorMessage.value = getRequestErrorMessage(error, 'No pudimos cargar la biblioteca en este momento.')
@@ -254,10 +239,9 @@ async function loadLibrary(page = 1, append = false) {
   }
 }
 
-const canLoadMoreImages = computed(() => pagination.value.hasNextPage)
-
 async function loadMoreImages() {
-  if (pagination.value.hasNextPage && !loadingMore.value) await loadLibrary(pagination.value.page + 1, true)
+  const pagination = library.value?.pagination
+  if (pagination?.hasNextPage) await loadLibrary(pagination.page + 1, true)
 }
 
 let reloadTimer: ReturnType<typeof setTimeout> | undefined
@@ -269,40 +253,30 @@ watch([selectedFolderSlug, selectedCollectionId, searchQuery, sortMode], () => {
   reloadTimer = setTimeout(() => void loadLibrary(), searchQuery.value ? 300 : 0)
 })
 
-const selectedImage = computed(() => {
-  return selectedImageDetail.value
-})
+const selectedVersion = computed(() =>
+  selectedImage.value ? currentVersion(selectedImage.value, selectedVersionId.value) ?? null : null
+)
 
-const selectedVersion = computed(() => {
-  if (!selectedImage.value) {
-    return null
-  }
-
-  return selectedImage.value.versions.find((version) => version.id === selectedVersionId.value) || selectedImage.value.versions[0] || null
-})
-
-function currentVersion(image: LibraryImageItem): LibraryImageVersion | undefined {
-  return image.versions.find((version) => version.id === image.currentVersionId) || image.versions[0]
+function currentVersion(image: LibraryImageItem, id: string | null = image.currentVersionId): LibraryImageVersion | undefined {
+  return image.versions.find(version => version.id === id) || image.versions[0]
 }
 
 async function openDetail(image: LibraryImageItem) {
   detailErrorMessage.value = ''
-  selectedImageId.value = image.id
   selectedVersionId.value = image.currentVersionId
-  selectedImageDetail.value = image
+  selectedImage.value = image
   try {
     const response = await $fetch<LibraryImageDetailResponse>(`/api/library/images/${image.id}`)
-    if (selectedImageId.value === image.id) selectedImageDetail.value = response.image
+    if (selectedImage.value?.id === image.id) selectedImage.value = response.image
   }
   catch (error) {
-    if (selectedImageId.value === image.id) detailErrorMessage.value = getRequestErrorMessage(error, 'No pudimos cargar el historial de esta imagen.')
+    if (selectedImage.value?.id === image.id) detailErrorMessage.value = getRequestErrorMessage(error, 'No pudimos cargar el historial de esta imagen.')
   }
 }
 
 function closeDetail() {
-  selectedImageId.value = null
   selectedVersionId.value = null
-  selectedImageDetail.value = null
+  selectedImage.value = null
   detailErrorMessage.value = ''
 }
 

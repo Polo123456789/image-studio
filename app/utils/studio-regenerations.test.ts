@@ -58,3 +58,24 @@ test('batch tracking exposes running state, partial errors and network failures'
   expect(tasks.value[0]!.status).toBe('error')
   expect(tasks.value).toHaveLength(2)
 })
+
+test('late batch completion leaves a newer regeneration intact and cannot revive a removed task', async () => {
+  const { trackStudioGeneration } = await import('./studio-regenerations')
+  const tasks = ref<StudioRegenerationTask[]>([])
+  let finish!: (value: string) => void
+  const batch = trackStudioGeneration(tasks, request, 'Project', 'Formats', 'formats',
+    () => new Promise<string>(resolve => { finish = resolve }), summary => ({ summary }))
+  const batchId = tasks.value[0]!.id
+  const runner = createRegenerationRunner(tasks, async () => result())
+  await runner.run({ ...request, conceptId: 'other' }, 'Project', 'Other')
+  const completed = tasks.value[0]!
+  expect(completed.id).not.toBe(batchId)
+  tasks.value = [completed]
+  finish('late')
+  await batch
+  expect(tasks.value).toHaveLength(1)
+  expect(tasks.value[0]).toBe(completed)
+  expect(completed.status).toBe('ready')
+  expect(completed.variantId).toBe('new')
+  expect(completed.summary).toBeUndefined()
+})

@@ -10,8 +10,7 @@ export function activeStudioExportImages(concepts: StudioConcept[]) {
   }))
 }
 
-export function selectStudioExportImages(concepts: StudioConcept[], scope: StudioExportScope = 'good') {
-  const images = activeStudioExportImages(concepts)
+export function selectStudioExportImages(concepts: StudioConcept[], scope: StudioExportScope = 'good', images = activeStudioExportImages(concepts)) {
   // Until review starts, preserve the existing export of all active final images.
   if (scope === 'all' || !images.some(image => image.variant.reviewRating)) return images
   if (scope === 'good') return images.filter(image => image.variant.reviewRating === 'good')

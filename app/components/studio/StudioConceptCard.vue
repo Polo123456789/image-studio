@@ -23,7 +23,7 @@
         type="button"
         class="hidden rounded border border-danger/40 bg-danger/10 px-3 py-1.5 lg:block text-xs font-medium text-danger transition hover:border-danger hover:bg-danger/20"
         :disabled="generationBusy"
-        @click="$emit('discard', concept.id)"
+        @click="session.discardConcept(concept.id)"
       >
         Descartar concepto
       </button>
@@ -45,7 +45,7 @@
           <button
             type="button"
             class="hidden font-mono text-xs text-text-muted transition hover:text-accent lg:block"
-            @click="$emit('cycle-ratio', concept.id)"
+            @click="session.cycleRatio(concept.id)"
           >
             Siguiente &rarr;
           </button>
@@ -83,7 +83,7 @@
                 type="button"
                 class="mt-5 rounded-lg border border-danger/40 bg-danger/10 px-4 py-2.5 text-xs font-medium text-danger transition hover:border-danger hover:bg-danger/20"
                 :disabled="generationBusy"
-                @click="$emit('regenerate', concept.id)"
+                @click="session.regenerateVariant(concept.id)"
               >
                 {{ usesPreview ? 'Generar preview 1K' : 'Regenerar imagen' }}
               </button>
@@ -92,7 +92,7 @@
               Arte pendiente
             </div>
             <div v-if="activeVariant?.imageUrl" class="absolute bottom-3 right-3 flex items-center gap-3 rounded-xl border border-border bg-surface/95 p-2 shadow-lg">
-              <StudioReviewControls :rating="activeVariant.reviewRating" :disabled="reviewSaving" :labels="false" @rate="emit('review', concept.id, concept.selectedRatio, activeVariant!.id, $event)" />
+              <StudioReviewControls :rating="activeVariant.reviewRating" :disabled="reviewSaving" :labels="false" @rate="session.reviewInline(concept.id, concept.selectedRatio, activeVariant!.id, $event)" />
             </div>
           </div>
 
@@ -110,7 +110,7 @@
               type="button"
               class="shrink-0 rounded border border-danger/40 px-3 py-2 text-xs font-medium text-danger transition hover:border-danger hover:bg-danger/10 disabled:opacity-50"
               :disabled="generationBusy"
-              @click="$emit('regenerate', concept.id)"
+              @click="session.regenerateVariant(concept.id)"
             >
               {{ finalizing ? 'Generando 4K...' : loadingVariant ? 'Regenerando...' : usesPreview ? 'Regenerar preview 1K' : 'Regenerar imagen' }}
             </button>
@@ -125,7 +125,7 @@
               type="button"
               class="group min-w-[80px] flex-1 rounded-lg border p-2 text-left transition"
               :class="format.ratio === concept.selectedRatio ? 'border-accent bg-accent/8' : 'border-border hover:border-accent/30'"
-              @click="$emit('ratio-selected', concept.id, format.ratio)"
+              @click="session.selectRatio(concept.id, format.ratio)"
             >
               <div class="hidden overflow-hidden rounded border border-white/[0.04] lg:block bg-[#0a0a0a]">
                 <img
@@ -148,7 +148,7 @@
                   class="text-[10px]"
                   :class="format.generationError ? 'text-danger' : activeVariantByRatio[format.ratio]?.mode === 'final' ? 'text-accent' : 'text-text-muted/60'"
                 >
-                  {{ formatStatusLabel(concept, format) }}
+                  {{ session.formatStatusLabel(concept, format) }}
                 </span>
               </div>
             </button>
@@ -159,7 +159,7 @@
       <div class="flex h-full flex-col">
         <button type="button" class="flex w-full items-center justify-between border-b border-border px-5 py-3 text-sm lg:hidden" :aria-expanded="mobileDetails" :aria-controls="`details-${concept.id}`" @click="mobileDetails = !mobileDetails">Prompt, versiones y detalles <span aria-hidden="true">{{ mobileDetails ? '−' : '+' }}</span></button>
         <div :id="`details-${concept.id}`" :class="mobileDetails ? '' : 'hidden lg:block'">
-        <button type="button" class="m-4 rounded-lg border border-danger/40 px-3 text-sm text-danger lg:hidden" :disabled="generationBusy" @click="$emit('discard', concept.id)">Descartar concepto</button>
+        <button type="button" class="m-4 rounded-lg border border-danger/40 px-3 text-sm text-danger lg:hidden" :disabled="generationBusy" @click="session.discardConcept(concept.id)">Descartar concepto</button>
         <div class="border-b border-border px-5 py-5">
           <p class="text-sm leading-6 text-text-muted">{{ concept.subtitle }}</p>
           <p class="mt-2 text-sm leading-6 text-text-muted/70">{{ concept.rationale }}</p>
@@ -175,7 +175,7 @@
                 v-if="concept.creativeStyleId"
                 type="button"
                 class="rounded border border-accent/30 bg-accent/8 px-3 py-1.5 text-xs font-medium text-accent transition hover:border-accent hover:bg-accent/15"
-                @click="$emit('use-style', concept.id)"
+                @click="session.useConceptStyleForNextGenerations(concept.id)"
               >
                 Usar este estilo despues
               </button>
@@ -193,7 +193,7 @@
               type="button"
               class="mt-3 w-full rounded-lg bg-[#ff8a00] px-4 py-3 text-sm font-medium text-white transition hover:opacity-90 disabled:opacity-50"
               :disabled="generationBusy"
-              @click="$emit('generate-pending-formats', concept.id)"
+              @click="session.generatePendingFormats(concept.id)"
             >
               {{ loadingPendingFormats ? 'Generando formatos...' : usesPreview ? 'Generar previews pendientes' : 'Generar formatos pendientes' }}
             </button>
@@ -216,7 +216,7 @@
                 :value="finalizationStrategy"
                 :disabled="generationBusy"
                 class="mt-2 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-text"
-                @change="$emit('finalization-strategy', concept.id, concept.selectedRatio, ($event.target as HTMLSelectElement).value as StudioFinalizationStrategy)"
+                @change="session.setFinalizationStrategy(concept.id, concept.selectedRatio, ($event.target as HTMLSelectElement).value as StudioFinalizationStrategy)"
               >
                 <option value="reference">Usar preview como referencia</option>
                 <option value="prompt">Repetir el mismo prompt</option>
@@ -228,7 +228,7 @@
             <p v-if="previewNeedsRegeneration" class="text-xs leading-5 text-text-muted">
               El prompt cambio. Genera un nuevo preview antes de aprobarlo.
             </p>
-            <AppButton type="button" :disabled="generationBusy || previewNeedsRegeneration" @click="$emit('finalize', concept.id)">
+            <AppButton type="button" :disabled="generationBusy || previewNeedsRegeneration" @click="session.finalizeVariant(concept.id)">
               {{ finalizing ? 'Generando 4K...' : 'Aprobar y generar 4K' }}
             </AppButton>
           </section>
@@ -241,7 +241,7 @@
                 type="button"
                 class="rounded border border-accent/30 bg-accent/8 px-3 py-1.5 text-xs font-medium text-accent transition hover:border-accent hover:bg-accent/15 disabled:opacity-50"
                 :disabled="generationBusy"
-                @click="$emit('open-prompt', concept.id)"
+                @click="session.openPromptModal(concept.id)"
               >
                 Editar prompt
               </button>
@@ -262,7 +262,7 @@
                     type="button"
                     class="rounded-l bg-accent px-4 py-2.5 text-sm font-medium text-bg transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
                     :disabled="generationBusy || !selectedFormat"
-                    @click="$emit('regenerate', concept.id)"
+                    @click="session.regenerateVariant(concept.id)"
                   >
                     {{ regenerationLabel }}
                   </button>
@@ -305,7 +305,7 @@
                 type="button"
                 class="text-xs text-text-muted transition hover:text-text disabled:opacity-40"
                 :disabled="generationBusy"
-                @click="$emit('reset-prompt', concept.id)"
+                @click="session.resetPrompt(concept.id)"
               >
                 Restaurar original
               </button>
@@ -325,13 +325,13 @@
                 class="w-full rounded-lg border px-3 py-2.5 text-left transition"
                 :class="variant.id === selectedFormat?.activeVariantId ? 'border-accent/50 bg-accent/8' : 'border-border hover:border-accent/25'"
                 :disabled="generationBusy"
-                @click="$emit('select-variant', concept.id, concept.selectedRatio, variant.id)"
+                @click="session.selectVariant(concept.id, concept.selectedRatio, variant.id)"
               >
                 <div class="flex items-center justify-between gap-3">
                   <div>
                     <p class="text-sm text-text">{{ variant.label }}</p>
                     <p class="mt-0.5 text-[11px] text-text-muted">
-                      {{ formatTimestamp(variant.createdAt) }}
+                      {{ session.formatTimestamp(variant.createdAt) }}
                     </p>
                   </div>
                   <span
@@ -359,107 +359,67 @@
 
 <script setup lang="ts">
 const mobileDetails = ref(false)
-import type { StudioConcept, StudioConceptFormat, StudioVariant, StudioFinalizationStrategy, StudioReviewRating } from '../../../shared/types/studio'
+import type { StudioEditorSession } from '~/composables/useStudioConceptEditor'
+import type { StudioConcept, StudioFinalizationStrategy } from '../../../shared/types/studio'
 
 import AppButton from '~/components/base/AppButton.vue'
 import StudioReviewControls from './StudioReviewControls.vue'
 import { studioConceptReviewSummary } from '#shared/review-status'
 
-const emit = defineEmits<{
-  'review-regenerate': [conceptId: string, ratio: string, variantId: string]
-  review: [conceptId: string, ratio: string, variantId: string, rating: Exclude<StudioReviewRating, null>]
-  discard: [conceptId: string]
-  'cycle-ratio': [conceptId: string]
-  'ratio-selected': [conceptId: string, ratio: string]
-  'generate-pending-formats': [conceptId: string]
-  'open-prompt': [conceptId: string]
-  finalize: [conceptId: string]
-  'finalization-strategy': [conceptId: string, ratio: string, strategy: StudioFinalizationStrategy]
-  regenerate: [conceptId: string, targetSize?: '1K' | '2K' | '4K']
-  'reset-prompt': [conceptId: string]
-  'select-variant': [conceptId: string, ratio: string, variantId: string]
-  'use-style': [conceptId: string]
-}>()
-
 const props = defineProps<{
-  reviewSaving: boolean
-  usesPreview: boolean
-  finalizationStrategy: StudioFinalizationStrategy
-  finalizing: boolean
-  generationBusy: boolean
-  requestError: string
   concept: StudioConcept
-  index: number
-  focused: boolean
-  loadingVariant: boolean
-  loadingPendingFormats: boolean
-  promptPreview: string
-  promptDraft: string
-  selectedFormat: StudioConceptFormat | undefined
-  activeVariant: StudioVariant | undefined
-  activeVariantByRatio: Record<string, StudioVariant | undefined>
-  formatStatusLabel: (concept: StudioConcept, format: StudioConceptFormat) => string
-  formatTimestamp: (value: string) => string
+  session: StudioEditorSession
 }>()
 
+const reviewSaving = computed(() => props.session.reviewSaving || props.session.discardingBadConcepts)
+const usesPreview = computed(() => props.session.usesPreview)
+const finalizationStrategy = computed(() => props.session.finalizationStrategy(props.concept.id, props.concept.selectedRatio))
+const finalizing = computed(() => props.session.isFinalizing(props.concept.id, props.concept.selectedRatio))
+const generationBusy = computed(() => props.session.isConceptGenerating(props.concept.id) || props.session.discardingBadConcepts)
+const requestError = computed(() => props.session.generationError(props.concept.id, props.concept.selectedRatio))
+const index = computed(() => props.session.concepts.indexOf(props.concept))
+const focused = computed(() => props.session.focusedConceptId === props.concept.id)
+const loadingVariant = computed(() => props.session.isVariantLoading(props.concept.id, props.concept.selectedRatio))
+const loadingPendingFormats = computed(() => props.session.isPendingFormatsLoading(props.concept.id))
+const promptPreview = computed(() => props.session.promptPreview(props.concept.id))
+const promptDraft = computed(() => props.session.promptDrafts[props.concept.id] || '')
+const selectedFormat = computed(() => props.session.selectedFormat(props.concept))
+const activeVariant = computed(() => props.session.activeVariantForFormat(selectedFormat.value))
+const activeVariantByRatio = computed(() => props.session.activeVariantsByRatio(props.concept))
 const reviewSummary = computed(() => studioConceptReviewSummary(props.concept))
 const reviewStatus = computed(() => reviewSummary.value.status)
-const sizeMenuOpen = ref(false)
-const sizeControl = ref<HTMLElement | null>(null)
-const sizeToggle = ref<HTMLButtonElement | null>(null)
+const { control: sizeControl, toggle: sizeToggle, open: sizeMenuOpen, closeMenu: closeSizeMenu } =
+  useStudioActionMenu(() => [props.concept.id, props.concept.selectedRatio, activeVariant.value?.id, generationBusy.value])
 const availableSizes = computed(() => {
-  const currentSize = props.activeVariant?.label.match(/\b(1K|2K|4K)\b/)?.[1]
-    || (props.activeVariant?.mode === 'preview' ? '1K' : undefined)
+  const currentSize = activeVariant.value?.label.match(/\b(1K|2K|4K)\b/)?.[1]
+    || (activeVariant.value?.mode === 'preview' ? '1K' : undefined)
   return (['1K', '2K', '4K'] as const).filter(size => size !== currentSize)
 })
 
-function closeSizeMenu(restoreFocus = false) {
-  sizeMenuOpen.value = false
-  if (restoreFocus) sizeToggle.value?.focus()
-}
-
 function regenerateAtSize(size: '1K' | '2K' | '4K') {
-  if (props.generationBusy || !availableSizes.value.includes(size)) return
+  if (generationBusy.value || !availableSizes.value.includes(size)) return
   closeSizeMenu(true)
-  emit('regenerate', props.concept.id, size)
+  return props.session.regenerateVariant(props.concept.id, size)
 }
 
-function onOutsideInteraction(event: Event) {
-  if (event.target instanceof Node && !sizeControl.value?.contains(event.target)) closeSizeMenu()
-}
+const previewNeedsRegeneration = computed(() => activeVariant.value?.mode === 'preview' && promptDraft.value !== activeVariant.value.prompt)
 
-watch(() => [props.concept.id, props.concept.selectedRatio, props.activeVariant?.id, props.generationBusy], () => closeSizeMenu())
-onMounted(() => {
-  document.addEventListener('pointerdown', onOutsideInteraction)
-  document.addEventListener('focusin', onOutsideInteraction)
-})
-onBeforeUnmount(() => {
-  document.removeEventListener('pointerdown', onOutsideInteraction)
-  document.removeEventListener('focusin', onOutsideInteraction)
-})
-
-const previewNeedsRegeneration = computed(() => props.activeVariant?.mode === 'preview' && props.promptDraft !== props.activeVariant.prompt)
-
-const hasPreviewFormats = computed(() => props.usesPreview && props.concept.formats.some(format => props.activeVariantByRatio[format.ratio]?.mode === 'preview'))
+const hasPreviewFormats = computed(() => usesPreview.value && props.concept.formats.some(format => activeVariantByRatio.value[format.ratio]?.mode === 'preview'))
 
 const generationStatusLabel = computed(() => {
-  if (props.selectedFormat?.generationError) return 'Error'
-  if (props.activeVariant?.mode === 'final') return props.usesPreview ? 'Arte final 4K' : 'Arte generado'
-  if (props.activeVariant?.mode === 'preview') return props.usesPreview ? 'Preview 1K' : 'Preview'
+  if (selectedFormat.value?.generationError) return 'Error'
+  if (activeVariant.value?.mode === 'final') return usesPreview.value ? 'Arte final 4K' : 'Arte generado'
+  if (activeVariant.value?.mode === 'preview') return usesPreview.value ? 'Preview 1K' : 'Preview'
   return 'Pendiente'
 })
 
 const regenerationLabel = computed(() => {
-  if (props.finalizing) return 'Generando 4K...'
-  if (props.loadingVariant) return 'Regenerando...'
-  if (props.activeVariant) return 'Regenerar imagen'
-  if (props.usesPreview) return 'Generar preview 1K'
-  return props.selectedFormat?.generationError ? 'Reintentar generación' : 'Regenerar arte'
+  if (finalizing.value) return 'Generando 4K...'
+  if (loadingVariant.value) return 'Regenerando...'
+  if (activeVariant.value) return 'Regenerar imagen'
+  if (usesPreview.value) return 'Generar preview 1K'
+  return selectedFormat.value?.generationError ? 'Reintentar generación' : 'Regenerar arte'
 })
 
-const hasPendingFormats = computed(() => props.concept.formats.some((format) => {
-  const activeVariant = format.variants.find((variant) => variant.id === format.activeVariantId)
-
-  return props.usesPreview ? !activeVariant : activeVariant?.mode !== 'final'
-}))
+const hasPendingFormats = computed(() => props.concept.formats.some(props.session.isPendingFormat))
 </script>

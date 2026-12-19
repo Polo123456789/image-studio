@@ -38,7 +38,7 @@ describe('backup v2', () => {
       writeFile(join(uploadsRoot, 'creative-styles', 'reference..jpg'), reference)
     ])
 
-    execFileSync('bun', ['run', 'db:migrate'], {
+    execFileSync('node', ['node_modules/drizzle-kit/bin.cjs', 'migrate'], {
       cwd: resolve('.'),
       env: { ...process.env, IMAGE_STUDIO_DB_PATH: databasePath },
       encoding: 'utf8'
@@ -94,6 +94,7 @@ describe('backup v2', () => {
     const result = JSON.parse(await readFile(resultPath, 'utf8')) as Record<string, unknown>
 
     expect(result).toEqual({
+      schemaRejected: ['missingColumn', 'missingIndex', 'extraIndex', 'extraTrigger', 'missingForeignKey', 'brokenForeignKey'],
       missingFileRejected: true,
       corruptImportRejected: true,
       projectName: 'Original',

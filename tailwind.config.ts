@@ -3,7 +3,8 @@ import type { Config } from 'tailwindcss'
 export default {
   content: [
     './app/**/*.{vue,ts,tsx}',
-    './server/**/*.{ts,tsx}'
+    './server/**/*.{ts,tsx}',
+    '!./server/utils/documents/**'
   ],
   theme: {
     extend: {

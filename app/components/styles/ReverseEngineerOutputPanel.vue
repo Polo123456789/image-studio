@@ -7,13 +7,13 @@
           <h2 class="mt-1.5 text-xl text-text">Guia generada</h2>
         </div>
 
-        <div v-if="generatedContent" class="flex items-center gap-2">
+        <div v-if="session.generatedContent" class="flex items-center gap-2">
           <button
             type="button"
             class="rounded-lg border border-border px-3 py-1.5 text-xs text-text-muted transition hover:border-accent/40 hover:text-text"
-            @click="$emit('copy-content')"
+            @click="session.copyContent()"
           >
-            {{ justCopied ? 'Copiado' : 'Copiar' }}
+            {{ session.justCopied ? 'Copiado' : 'Copiar' }}
           </button>
         </div>
       </div>
@@ -21,7 +21,7 @@
 
     <div class="flex min-h-[500px] flex-col">
       <div
-        v-if="!generatedContent && !isGenerating"
+        v-if="!session.generatedContent && !session.isGenerating"
         class="flex flex-1 flex-col items-center justify-center gap-5 px-8 py-16 text-center"
       >
         <div class="flex h-16 w-16 items-center justify-center rounded-2xl bg-surface-2">
@@ -35,11 +35,11 @@
         </div>
         <div class="mt-2 flex items-center gap-6 text-[10px] font-mono uppercase tracking-wider text-text-muted/60">
           <span class="flex items-center gap-1.5">
-            <span class="h-1 w-1 rounded-full" :class="selectedFiles.length ? 'bg-accent' : 'bg-text-muted/40'" />
+            <span class="h-1 w-1 rounded-full" :class="session.selectedFiles.length ? 'bg-accent' : 'bg-text-muted/40'" />
             Imagenes
           </span>
           <span class="flex items-center gap-1.5">
-            <span class="h-1 w-1 rounded-full" :class="promptDraft.trim() ? 'bg-accent' : 'bg-text-muted/40'" />
+            <span class="h-1 w-1 rounded-full" :class="session.promptDraft.trim() ? 'bg-accent' : 'bg-text-muted/40'" />
             Prompt
           </span>
           <span class="flex items-center gap-1.5">
@@ -49,7 +49,7 @@
         </div>
       </div>
 
-      <div v-else-if="isGenerating" class="flex flex-1 flex-col items-center justify-center gap-5 px-8 py-16">
+      <div v-else-if="session.isGenerating" class="flex flex-1 flex-col items-center justify-center gap-5 px-8 py-16">
         <div class="relative">
           <div class="h-16 w-16 rounded-2xl bg-accent/10" />
           <div class="absolute inset-0 flex items-center justify-center">
@@ -62,8 +62,8 @@
         <div class="text-center">
           <p class="text-sm text-text">Gemini Flash esta analizando las referencias</p>
           <p class="mt-2 text-xs text-text-muted">
-            Procesando {{ selectedFiles.length }} {{ selectedFiles.length === 1 ? 'imagen' : 'imagenes' }}
-            {{ description.trim() ? 'con contexto adicional' : '' }}
+            Procesando {{ session.selectedFiles.length }} {{ session.selectedFiles.length === 1 ? 'imagen' : 'imagenes' }}
+            {{ session.description.trim() ? 'con contexto adicional' : '' }}
           </p>
         </div>
         <div class="mt-2 h-0.5 w-48 overflow-hidden rounded-full bg-surface-2">
@@ -74,11 +74,11 @@
       <div v-else class="flex flex-1 flex-col">
         <div class="flex-1 px-6 py-5">
           <AppTextarea
-            :model-value="generatedContent"
+            :model-value="session.generatedContent"
             class="min-h-[420px] font-mono text-[12px] leading-6"
             :rows="22"
             placeholder="La guia tecnica aparecera aqui."
-            @update:model-value="$emit('update:generated-content', $event)"
+            @update:model-value="session.generatedContent = String($event)"
           />
         </div>
 
@@ -87,17 +87,17 @@
             <div>
               <p class="text-sm text-text">Guardar en biblioteca</p>
               <p class="mt-1 text-xs leading-5 text-text-muted">
-                Se guardara {{ brandSelection ? 'asociada a la marca seleccionada' : 'como guia global' }}.
+                Se guardara {{ session.brandSelection ? 'asociada a la marca seleccionada' : 'como guia global' }}.
               </p>
             </div>
 
-            <AppButton :disabled="isSavingGuide || !canSaveGuide" @click="$emit('save-guide')">
-              {{ isSavingGuide ? 'Guardando...' : 'Guardar guia' }}
+            <AppButton :disabled="session.isSavingGuide || !session.canSaveGuide" @click="session.saveGuide()">
+              {{ session.isSavingGuide ? 'Guardando...' : 'Guardar guia' }}
             </AppButton>
           </div>
 
-          <p v-if="saveFeedback" class="mt-3 text-xs" :class="saveFeedbackClass">
-            {{ saveFeedback }}
+          <p v-if="session.saveFeedback" class="mt-3 text-xs" :class="session.saveFeedbackClass">
+            {{ session.saveFeedback }}
           </p>
         </div>
       </div>
@@ -106,34 +106,11 @@
 </template>
 
 <script setup lang="ts">
+import type { ReverseEngineerSession } from '~/composables/useReverseEngineerStyleGuide'
 import AppButton from '~/components/base/AppButton.vue'
 import AppTextarea from '~/components/base/AppTextarea.vue'
 
-interface SelectedFileItem {
-  key: string
-  file: File
-  previewUrl: string
-}
-
-defineProps<{
-  generatedContent: string
-  isGenerating: boolean
-  justCopied: boolean
-  selectedFiles: SelectedFileItem[]
-  promptDraft: string
-  description: string
-  brandSelection: string
-  isSavingGuide: boolean
-  canSaveGuide: boolean
-  saveFeedback: string
-  saveFeedbackClass: string
-}>()
-
-defineEmits<{
-  'copy-content': []
-  'update:generated-content': [value: string | number]
-  'save-guide': []
-}>()
+defineProps<{ session: ReverseEngineerSession }>()
 </script>
 
 <style scoped>

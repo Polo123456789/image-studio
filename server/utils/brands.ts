@@ -89,14 +89,7 @@ function mapBrandRecord(row: {
 }
 
 function getBrandRecordById(id: number): BrandRecord {
-  const row = db.select({
-    brand: brands,
-    defaultGuideName: styleGuides.name
-  })
-    .from(brands)
-    .leftJoin(styleGuides, eq(brands.defaultStyleGuideId, styleGuides.id))
-    .where(eq(brands.id, id))
-    .get()
+  const row = brandRecordsQuery().where(eq(brands.id, id)).get()
 
   if (!row) {
     throw createError({
@@ -105,21 +98,7 @@ function getBrandRecordById(id: number): BrandRecord {
     })
   }
 
-  const assetCountRow = db.select({ count: sql<number>`count(*)` })
-    .from(assets)
-    .where(eq(assets.brandId, id))
-    .get()
-
-  const styleGuideCountRow = db.select({ count: sql<number>`count(*)` })
-    .from(styleGuides)
-    .where(eq(styleGuides.brandId, id))
-    .get()
-
-  return mapBrandRecord({
-    ...row,
-    assetCount: assetCountRow?.count ?? 0,
-    styleGuideCount: styleGuideCountRow?.count ?? 0
-  })
+  return mapBrandRecord(row)
 }
 
 export function getBrandOptions(): BrandOption[] {
@@ -135,8 +114,8 @@ export function getBrandOptions(): BrandOption[] {
   return rows.map(mapBrandOption)
 }
 
-export function getBrands(): BrandsResponse {
-  const rows = db.select({
+function brandRecordsQuery() {
+  return db.select({
     brand: brands,
     defaultGuideName: styleGuides.name,
     assetCount: sql<number>`(
@@ -150,76 +129,39 @@ export function getBrands(): BrandsResponse {
   })
     .from(brands)
     .leftJoin(styleGuides, eq(brands.defaultStyleGuideId, styleGuides.id))
-    .orderBy(asc(brands.name))
-    .all()
+}
 
-  return {
-    brands: rows.map(mapBrandRecord)
+export function getBrands(): BrandsResponse {
+  const rows = brandRecordsQuery().orderBy(asc(brands.name)).all()
+  return { brands: rows.map(mapBrandRecord) }
+}
+
+function saveBrand(payload: BrandPayload, target?: { id: number }): BrandRecord {
+  if (target && !db.query.brands.findFirst({ where: eq(brands.id, target.id) }).sync()) {
+    throw createError({ statusCode: 404, statusMessage: 'Brand not found' })
   }
+  const normalizedPayload = normalizePayload(payload)
+  validatePayload(normalizedPayload, target?.id)
+  ensureUniqueName(normalizedPayload.name, target?.id)
+  if (!target && normalizedPayload.defaultStyleGuideId !== null) {
+    const defaultGuide = db.query.styleGuides.findFirst({ where: eq(styleGuides.id, normalizedPayload.defaultStyleGuideId) }).sync()
+    if (defaultGuide?.brandId !== null) {
+      throw createError({ statusCode: 400, statusMessage: 'New brands can only start with a global default style guide' })
+    }
+  }
+  const now = new Date()
+  const values = { ...normalizedPayload, description: normalizedPayload.description || null, updatedAt: now }
+  if (target) db.update(brands).set(values).where(eq(brands.id, target.id)).run()
+  const id = target ? target.id : db.insert(brands).values({ ...values, createdAt: now }).returning({ id: brands.id }).get().id
+  return getBrandRecordById(id)
 }
 
 export function createBrand(payload: BrandPayload): BrandRecord {
-  const normalizedPayload = normalizePayload(payload)
-
-  validatePayload(normalizedPayload)
-  ensureUniqueName(normalizedPayload.name)
-
-  if (normalizedPayload.defaultStyleGuideId !== null) {
-    const defaultGuide = db.query.styleGuides.findFirst({
-      where: eq(styleGuides.id, normalizedPayload.defaultStyleGuideId)
-    }).sync()
-
-    if (defaultGuide?.brandId !== null) {
-      throw createError({
-        statusCode: 400,
-        statusMessage: 'New brands can only start with a global default style guide'
-      })
-    }
-  }
-
-  const now = new Date()
-  const result = db.insert(brands)
-    .values({
-      name: normalizedPayload.name,
-      description: normalizedPayload.description || null,
-      defaultStyleGuideId: normalizedPayload.defaultStyleGuideId,
-      createdAt: now,
-      updatedAt: now
-    })
-    .returning({ id: brands.id })
-    .get()
-
-  return getBrandRecordById(result.id)
+  return saveBrand(payload)
 }
 
 export function updateBrand(id: number, payload: BrandPayload): BrandRecord {
-  const existing = db.query.brands.findFirst({
-    where: eq(brands.id, id)
-  }).sync()
-
-  if (!existing) {
-    throw createError({
-      statusCode: 404,
-      statusMessage: 'Brand not found'
-    })
-  }
-
-  const normalizedPayload = normalizePayload(payload)
-
-  validatePayload(normalizedPayload, id)
-  ensureUniqueName(normalizedPayload.name, id)
-
-  db.update(brands)
-    .set({
-      name: normalizedPayload.name,
-      description: normalizedPayload.description || null,
-      defaultStyleGuideId: normalizedPayload.defaultStyleGuideId,
-      updatedAt: new Date()
-    })
-    .where(eq(brands.id, id))
-    .run()
-
-  return getBrandRecordById(id)
+  return saveBrand(payload, { id })
 }
 
 export function deleteBrand(id: number) {

@@ -1,61 +1,29 @@
 import { resolve } from 'node:path'
-
-import Database from 'better-sqlite3'
 import { drizzle } from 'drizzle-orm/better-sqlite3'
-
 import * as schema from './schema'
+import { openDocumentWorkspace } from '../utils/documents/bootstrap'
+import { uploadsRootDirectory } from '../utils/storage-paths'
 
 export const sqliteFilePath = resolve(process.cwd(), process.env.IMAGE_STUDIO_DB_PATH || 'server/db/local.db')
-
-function createSqliteConnection() {
-  return new Database(sqliteFilePath)
-}
-
-function createDrizzleClient(connection: Database.Database) {
-  return drizzle(connection, { schema })
-}
-
-let sqlite = createSqliteConnection()
-let currentDb = createDrizzleClient(sqlite)
-
-type DrizzleClient = typeof currentDb
-
-export const db = new Proxy({} as DrizzleClient, {
-  get(_target, property, receiver) {
-    const value = Reflect.get(currentDb, property, receiver)
-
+let currentDb: ReturnType<typeof drizzle<typeof schema>>
+export const documentWorkspace = openDocumentWorkspace(process.cwd(), {
+  databaseFile: sqliteFilePath,
+  uploadsDirectory: uploadsRootDirectory,
+  migrationsFolder: resolve('server/db/migrations'),
+  afterOpen: database => { currentDb = drizzle(database, { schema }) }
+})
+export const db = new Proxy({} as typeof currentDb, {
+  get(_target, property) {
+    const value = Reflect.get(currentDb, property)
     return typeof value === 'function' ? value.bind(currentDb) : value
   },
-  has(_target, property) {
-    return property in currentDb
-  },
-  ownKeys() {
-    return Reflect.ownKeys(currentDb)
-  },
+  has: (_target, property) => property in currentDb,
+  ownKeys: () => Reflect.ownKeys(currentDb),
   getOwnPropertyDescriptor(_target, property) {
     const descriptor = Object.getOwnPropertyDescriptor(currentDb, property)
-
-    if (!descriptor) {
-      return undefined
-    }
-
-    return {
-      ...descriptor,
-      configurable: true
-    }
+    return descriptor ? { ...descriptor, configurable: true } : undefined
   }
 })
-
-export function closeDbConnection() {
-  sqlite.close()
-}
-
-export function reopenDbConnection() {
-  sqlite = createSqliteConnection()
-  currentDb = createDrizzleClient(sqlite)
-}
-
-export function resetDbConnection() {
-  closeDbConnection()
-  reopenDbConnection()
-}
+export function closeDbConnection() { documentWorkspace.close() }
+export function reopenDbConnection() { documentWorkspace.reopen() }
+export function resetDbConnection() { closeDbConnection(); reopenDbConnection() }

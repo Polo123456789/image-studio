@@ -1,14 +1,16 @@
-import { trackStudioGeneration } from '../utils/studio-regenerations'
+import type { UnwrapNestedRefs } from 'vue'
+import { downloadBlob } from '../utils/download'
+import { trackStudioGeneration, type StudioRegenerationTask } from '../utils/studio-regenerations'
 import type {
 	StudioConcept,
 	StudioDiscardBadConceptsResponse,
 	StudioConceptFormat,
-	StudioConceptListMutationResponse,
 	StudioConceptMutationResponse,
 	StudioConceptResponse,
 	StudioProjectResponse,
 	StudioVariant,
 	StudioFinalizationStrategy,
+	StudioRegenerateVariantPayload,
 } from "../../shared/types/studio";
 
 import type { StudioReviewEntry } from "../utils/studio-review";
@@ -19,6 +21,8 @@ import { activeStudioExportImages, selectStudioExportImages, type StudioExportSc
 interface ConceptMutationOptions {
 	persist?: boolean;
 }
+
+export type StudioEditorSession = UnwrapNestedRefs<Awaited<ReturnType<typeof useStudioConceptEditor>>>
 
 export async function useStudioConceptEditor() {
 	const route = useRoute();
@@ -38,19 +42,17 @@ export async function useStudioConceptEditor() {
 
 	const usesPreview = computed(() => usesStudioPreview(brief.value.resolution));
 	const finalizationStrategies = ref<Record<string, StudioFinalizationStrategy>>({});
-	const finalizingKeys = ref<Record<string, boolean>>({});
+	const loading = ref(new Set<string>());
 	const generationErrors = ref<Record<string, string>>({});
 	const pending = ref(isGeneratingConcepts.value && !concepts.value.length);
 	const initialLoadError = ref("");
 	const sessionError = ref("");
-	const variantLoadingKeys = ref<Record<string, boolean>>({});
-	const pendingFormatsLoading = ref<Record<string, boolean>>({});
-	const conceptMutationQueue = ref<Record<string, Promise<void>>>({});
+	const conceptMutationQueue = new Map<string, Promise<void>>();
 	const promptDrafts = ref<Record<string, string>>({});
 	const promptModalConceptId = ref<string | null>(null);
 	const modalPromptDraft = ref("");
 	const moreConceptCount = ref(1);
-	const loadingMoreConcepts = ref(false);
+	const loadingMoreConcepts = computed(() => loading.value.has('concepts:'));
 	const moreConceptError = ref("");
 	const loadingExport = ref(false);
 	const discardingBadConcepts = ref(false);
@@ -90,15 +92,7 @@ export async function useStudioConceptEditor() {
 	const review = useStudioReview(concepts, routeProjectSlug, regenerateReviewEntry, entry => !isConceptGenerating(entry.conceptId), confirmedReviewRatings);
 
 	void ensureInitialConcepts();
-	syncPromptDrafts(concepts.value);
-
-	watch(
-		concepts,
-		(nextConcepts) => {
-			syncPromptDrafts(nextConcepts);
-		},
-		{ deep: true },
-	);
+	watch(concepts, syncPromptDrafts, { deep: true, immediate: true });
 
 	watch(
 		() => [route.query.concept, route.query.ratio, route.query.variant, route.query.taskFocus],
@@ -115,40 +109,22 @@ export async function useStudioConceptEditor() {
 		{ immediate: true },
 	);
 
-	const exportHasReviews = computed(() => activeStudioExportImages(concepts.value).some(image => image.variant.reviewRating));
+	const exportImages = computed(() => activeStudioExportImages(concepts.value));
+	const exportHasReviews = computed(() => exportImages.value.some(image => image.variant.reviewRating));
 	const exportCounts = computed(() => ({
-		good: selectStudioExportImages(concepts.value, 'good').length,
-		mixed: selectStudioExportImages(concepts.value, 'mixed').length,
-		all: selectStudioExportImages(concepts.value, 'all').length,
+		good: selectStudioExportImages(concepts.value, 'good', exportImages.value).length,
+		mixed: selectStudioExportImages(concepts.value, 'mixed', exportImages.value).length,
+		all: exportImages.value.length,
 	}));
-	const hasExportableConcepts = computed(() => exportCounts.value.all > 0);
-
-	const promptModalConcept = computed(() => {
-		return (
-			concepts.value.find(
-				(concept) => concept.id === promptModalConceptId.value,
-			) || null
-		);
-	});
-
-	const canEditPromptInModal = computed(() => {
-		if (!promptModalConcept.value) {
-			return false;
-		}
-
-		return Boolean(selectedFormat(promptModalConcept.value));
-	});
-
+	const promptModalConcept = computed(() =>
+		concepts.value.find(concept => concept.id === promptModalConceptId.value) || null
+	);
+	const promptModalFormat = computed(() =>
+		promptModalConcept.value && selectedFormat(promptModalConcept.value)
+	);
 	const promptModalDescription = computed(() => {
-		if (!promptModalConcept.value) {
-			return "";
-		}
-
-		const format = selectedFormat(promptModalConcept.value);
-
-		if (!format) {
-			return "";
-		}
+		const format = promptModalFormat.value;
+		if (!format) return "";
 
 		return format.variants.length
 			? "Edita el prompt del formato. Se usara en la siguiente regeneracion."
@@ -188,16 +164,14 @@ export async function useStudioConceptEditor() {
 			review.recordReviewBatch(response.concepts);
 			concepts.value = response.concepts;
 			notifyGeneratedBatch(response.concepts);
-			generationMessage.value = "";
-			isGeneratingConcepts.value = false;
 		} catch (error) {
 			initialLoadError.value = getRequestErrorMessage(
 				error,
 				"No pudimos generar los conceptos iniciales. Intenta nuevamente.",
 			);
+		} finally {
 			generationMessage.value = "";
 			isGeneratingConcepts.value = false;
-		} finally {
 			pending.value = false;
 		}
 	}
@@ -274,20 +248,13 @@ export async function useStudioConceptEditor() {
 		);
 	}
 
-	function activeVariant(concept: StudioConcept): StudioVariant | undefined {
-		const format = selectedFormat(concept);
-
-		return format?.variants.find(
-			(variant) => variant.id === format.activeVariantId,
-		);
+	function activeVariantForFormat(format?: StudioConceptFormat): StudioVariant | undefined {
+		return format?.variants.find(variant => variant.id === format.activeVariantId);
 	}
 
-	function activeVariantForFormat(
-		format: StudioConceptFormat,
-	): StudioVariant | undefined {
-		return format.variants.find(
-			(variant) => variant.id === format.activeVariantId,
-		);
+	function isPendingFormat(format: StudioConceptFormat) {
+		const active = activeVariantForFormat(format);
+		return usesPreview.value ? !active : active?.mode !== "final";
 	}
 
 	function activeVariantsByRatio(concept: StudioConcept) {
@@ -301,18 +268,6 @@ export async function useStudioConceptEditor() {
 
 	function createFormatKey(conceptId: string, ratio: string) {
 		return `${conceptId}:${ratio}`;
-	}
-
-	function setLoadingKey(
-		target: typeof variantLoadingKeys,
-		key: string,
-		value: boolean,
-	) {
-		target.value = value
-			? { ...target.value, [key]: true }
-			: Object.fromEntries(
-					Object.entries(target.value).filter(([entryKey]) => entryKey !== key),
-				);
 	}
 
 	function updateConcept(
@@ -340,45 +295,49 @@ export async function useStudioConceptEditor() {
 		});
 	}
 
-	function enqueueConceptMutation(
-		conceptId: string,
-		task: () => Promise<void>,
-	) {
-		const currentTask =
-			conceptMutationQueue.value[conceptId] || Promise.resolve();
-		const nextTask = currentTask.catch(() => undefined).then(task);
-
-		conceptMutationQueue.value = {
-			...conceptMutationQueue.value,
-			[conceptId]: nextTask,
-		};
-
-		return nextTask.finally(() => {
-			if (conceptMutationQueue.value[conceptId] !== nextTask) {
-				return;
-			}
-
-			conceptMutationQueue.value = Object.fromEntries(
-				Object.entries(conceptMutationQueue.value).filter(
-					([key]) => key !== conceptId,
-				),
-			);
+	function enqueueConceptMutation(conceptId: string, task: () => Promise<void>) {
+		const previous = conceptMutationQueue.get(conceptId) ?? Promise.resolve();
+		const next = previous.catch(() => undefined).then(task);
+		conceptMutationQueue.set(conceptId, next);
+		return next.finally(() => {
+			if (conceptMutationQueue.get(conceptId) === next) conceptMutationQueue.delete(conceptId);
 		});
 	}
 
-	function enqueueBackgroundMutation(conceptId: string, task: () => Promise<void>) {
+	function enqueueBackgroundMutation(
+		...[action, body]:
+			| ["select-variant", { conceptId: string; ratio: string; activeVariantId: string }]
+			| ["prompt", { conceptId: string; ratio: string; promptDraft: string }]
+			| ["discard", { conceptId: string }]
+	) {
 		sessionError.value = "";
-		void enqueueConceptMutation(conceptId, task).catch((error) => {
+		void enqueueConceptMutation(body.conceptId, async () => {
+			const slug = routeProjectSlug.value;
+			if (!slug) return;
+
+			const url = `/api/studio/projects/${slug}/concepts/${action}`;
+			const options = { method: "PUT" as const, body };
+			if (action === "prompt") {
+				const response = await $fetch<StudioConceptMutationResponse>(url, options);
+				replaceConcept(response.concept);
+			} else {
+				// Selection and discard are optimistic. A late list can overwrite newer edits.
+				await $fetch(url, options);
+			}
+		}).catch((error) => {
 			sessionError.value = getRequestErrorMessage(error, "No se pudo guardar el cambio.");
 		});
 	}
 
 	function isVariantLoading(conceptId: string, ratio: string) {
-		return Boolean(variantLoadingKeys.value[createFormatKey(conceptId, ratio)]) || regenerationTasks.value.some(task => task.status === "running" && task.request.projectSlug === routeProjectSlug.value && task.request.conceptId === conceptId && task.request.ratio === ratio);
+		if (isFinalizing(conceptId, ratio) || loading.value.has(`variant:${createFormatKey(conceptId, ratio)}`)) return true;
+		return regenerationTasks.value.some(({ status, request }) =>
+			status === "running" && request.projectSlug === routeProjectSlug.value &&
+			request.conceptId === conceptId && request.ratio === ratio);
 	}
 
 	function isPendingFormatsLoading(conceptId: string) {
-		return Boolean(pendingFormatsLoading.value[conceptId]);
+		return loading.value.has(`formats:${conceptId}`);
 	}
 
 	function selectRatio(conceptId: string, ratio: string) {
@@ -428,34 +387,32 @@ export async function useStudioConceptEditor() {
 		}
 	}
 
+	function updateSelectedFormat(
+		conceptId: string,
+		ratio: string,
+		edit: (format: StudioConceptFormat) => StudioConceptFormat,
+	) {
+		updateConcept(conceptId, concept => ({
+			...concept,
+			selectedRatio: ratio,
+			formats: concept.formats.map(format => format.ratio === ratio ? edit(format) : format),
+		}));
+	}
+
 	function selectVariant(
 		conceptId: string,
 		ratio: string,
 		variantId: string,
 		options: ConceptMutationOptions = {},
 	) {
-		updateConcept(conceptId, (concept) => ({
-			...concept,
-			selectedRatio: ratio,
-			formats: concept.formats.map((format) => {
-				if (format.ratio !== ratio) {
-					return format;
-				}
-
-				const variant = format.variants.find((item) => item.id === variantId);
-				promptDrafts.value[concept.id] = variant?.prompt || format.promptDraft;
-
-				return {
-					...format,
-					activeVariantId: variantId,
-				};
-			}),
-		}));
+		updateSelectedFormat(conceptId, ratio, format => {
+			const variant = format.variants.find(item => item.id === variantId);
+			promptDrafts.value[conceptId] = variant?.prompt || format.promptDraft;
+			return { ...format, activeVariantId: variantId };
+		});
 
 		if (options.persist !== false) {
-			enqueueBackgroundMutation(conceptId, () =>
-				persistSelectedVariant(conceptId, ratio, variantId),
-			);
+			enqueueBackgroundMutation("select-variant", { conceptId, ratio, activeVariantId: variantId });
 		}
 	}
 
@@ -468,7 +425,7 @@ export async function useStudioConceptEditor() {
 	}
 
 	function isFinalizing(conceptId: string, ratio: string) {
-		return Boolean(finalizingKeys.value[createFormatKey(conceptId, ratio)]);
+		return loading.value.has(`final:${createFormatKey(conceptId, ratio)}`);
 	}
 
 	function generationError(conceptId: string, ratio: string) {
@@ -479,49 +436,81 @@ export async function useStudioConceptEditor() {
 		return isPendingFormatsLoading(conceptId) || concepts.value.find(item => item.id === conceptId)?.formats.some(format => isVariantLoading(conceptId, format.ratio)) || false;
 	}
 
-	async function finalizeVariant(conceptId: string) {
+	async function generate(operation: 'final' | 'formats' | 'concepts', conceptId = '') {
 		const generationSlug = routeProjectSlug.value;
 		const concept = concepts.value.find(item => item.id === conceptId);
 		const format = concept ? selectedFormat(concept) : undefined;
-		const preview = format ? activeVariantForFormat(format) : undefined;
-		if (!format || preview?.mode !== 'preview' || promptDrafts.value[conceptId] !== preview.prompt || isConceptGenerating(conceptId)) return;
-
-		void requestPermission();
-		const ratio = format.ratio;
+		const preview = activeVariantForFormat(format);
+		if (operation === 'concepts' ? !generationSlug : !concept || isConceptGenerating(conceptId)) return;
+		if (operation === 'final' && (!format || preview?.mode !== 'preview' || promptDrafts.value[conceptId] !== preview.prompt)) return;
+		const ratio = operation === 'final' ? format!.ratio : concept?.selectedRatio || '';
 		const loadingKey = createFormatKey(conceptId, ratio);
 		const strategy = finalizationStrategy(conceptId, ratio);
-		generationErrors.value[loadingKey] = '';
-		setLoadingKey(variantLoadingKeys, loadingKey, true);
-		setLoadingKey(finalizingKeys, loadingKey, true);
-		try {
-			await enqueueConceptMutation(conceptId, async () => {
-				const response = await trackStudioGeneration(regenerationTasks, { projectSlug: generationSlug, conceptId, ratio, prompt: preview.prompt }, brief.value.projectName, concept!.title, 'final', () => $fetch<StudioConceptMutationResponse>('/api/studio/finalize-variant', {
-					method: 'POST',
-					body: { projectSlug: generationSlug, conceptId, ratio, previewVariantId: preview.id, strategy }
-				}), response => {
- const items = [response.concept];
- const formats = items.flatMap(item => item.formats).filter(item => item.ratio === ratio);
- const errors = formats.filter(item => item.generationError);
- const previousIds = new Set(concept!.formats.flatMap(item => item.variants.map(variant => variant.id)));
- const variant = formats.flatMap(item => item.variants).find(item => item.imageUrl && !previousIds.has(item.id));
- const resultConcept = items.find(item => item.formats.some(format => format.variants.some(item => item.id === variant?.id))) || items[0];
- const resultFormat = resultConcept?.formats.find(format => format.variants.some(item => item.id === variant?.id));
- return { request: { projectSlug: generationSlug, conceptId: resultConcept?.id || '', ratio: resultFormat?.ratio || '', prompt: '' }, summary: `${formats.filter(format => format.variants.some(item => item.imageUrl)).length} formatos con imagen · ${errors.length} errores`, error: errors.map(item => item.generationError).join(' · ') || undefined, variantId: variant?.id, thumbnailUrl: variant?.thumbnailUrl || variant?.imageUrl };
-});
-				if (routeProjectSlug.value === generationSlug) replaceConcept(response.concept);
-				const resultFormat = response.concept.formats.find(item => item.ratio === ratio);
-				if (resultFormat?.variants.some(item => item.mode === 'final' && item.imageUrl && !format.variants.some(previous => previous.id === item.id))) {
-					void notify(`Arte final 4K listo: ${response.concept.title} (${ratio}).`, `/studio/${generationSlug}/concepts?concept=${conceptId}&ratio=${encodeURIComponent(ratio)}`);
-				}
+		const pendingRatios = operation === 'formats' ? new Set(concept!.formats.filter(isPendingFormat).map(format => format.ratio)) : null;
+		void requestPermission();
+		const job = `${operation}:${operation === 'final' ? loadingKey : conceptId}`;
+		loading.value.add(job);
+		if (operation === 'concepts') moreConceptError.value = '';
+		else generationErrors.value[loadingKey] = '';
+		const execute = async () => {
+			if (operation === 'concepts') return (await $fetch<StudioConceptResponse>(`/api/studio/projects/${generationSlug}/concepts/append`, {
+				method: 'POST', body: { count: moreConceptCount.value }
+			})).concepts;
+			return [(await $fetch<StudioConceptMutationResponse>(operation === 'final' ? '/api/studio/finalize-variant' : '/api/studio/generate-pending-formats', {
+				method: 'POST', body: operation === 'final'
+					? { projectSlug: generationSlug, conceptId, ratio, previewVariantId: preview!.id, strategy }
+					: { projectSlug: generationSlug, conceptId }
+			})).concept];
+		};
+		const run = async () => {
+			const items = await trackStudioGeneration(regenerationTasks, { projectSlug: generationSlug, conceptId, ratio, prompt: operation === 'final' ? preview!.prompt : '' },
+				brief.value.projectName, operation === 'concepts' ? `${moreConceptCount.value} conceptos nuevos` : concept!.title, operation, execute, items => {
+				const formats = items.flatMap(item => item.formats).filter(item => operation === 'final' ? item.ratio === ratio : !pendingRatios || pendingRatios.has(item.ratio));
+				const errors = formats.filter(item => item.generationError);
+				const previousIds = new Set(concept?.formats.flatMap(item => item.variants.map(variant => variant.id)) || []);
+				const variant = formats.flatMap(item => item.variants).find(item => item.imageUrl && (operation === 'concepts' || !previousIds.has(item.id)));
+				const resultConcept = items.find(item => item.formats.some(format => format.variants.some(item => item.id === variant?.id))) || items[0];
+				const resultFormat = resultConcept?.formats.find(format => format.variants.some(item => item.id === variant?.id));
+				return {
+					request: { projectSlug: generationSlug, conceptId: resultConcept?.id || '', ratio: resultFormat?.ratio || '', prompt: '' },
+					summary: `${formats.filter(format => format.variants.some(item => item.imageUrl)).length} formatos con imagen · ${errors.length} errores`,
+					error: errors.map(item => item.generationError).join(' · ') || undefined,
+					variantId: variant?.id, thumbnailUrl: variant?.thumbnailUrl || variant?.imageUrl
+				};
 			});
+			if (operation === 'concepts') {
+				if (routeProjectSlug.value !== generationSlug) return;
+				review.recordReviewBatch(items);
+				concepts.value = [...concepts.value, ...items];
+				notifyGeneratedBatch(items);
+			} else {
+				const result = items[0]!;
+				if (routeProjectSlug.value === generationSlug) replaceConcept(result);
+				if (operation === 'final') {
+					if (result.formats.find(item => item.ratio === ratio)?.variants.some(item => item.mode === 'final' && item.imageUrl)) {
+						void notify(`Arte final 4K listo: ${result.title} (${ratio}).`, `/studio/${generationSlug}/concepts?concept=${conceptId}&ratio=${encodeURIComponent(ratio)}`);
+					}
+				} else {
+					const generatedCount = result.formats.filter(format => format.variants.some(variant => variant.imageUrl && !concept!.formats.find(previous => previous.ratio === format.ratio)?.variants.some(previous => previous.id === variant.id))).length;
+					const failedCount = result.formats.filter(format => Boolean(format.generationError)).length;
+					if (generatedCount || failedCount) void notify(`Formatos de ${concept!.title}: ${generatedCount} ${generatedCount === 1 ? 'formato generado' : 'formatos generados'}.${failedCount ? ` ${failedCount} con errores.` : ''}`, `/studio/${generationSlug}/concepts?concept=${conceptId}`);
+				}
+			}
+		};
+		try {
+			if (operation === 'concepts') await run();
+			else await enqueueConceptMutation(conceptId, run);
 		} catch (error) {
-			generationErrors.value[loadingKey] = getRequestErrorMessage(error, "No se pudo completar la generacion. Intenta nuevamente.");
+			if (operation === 'concepts') moreConceptError.value = getRequestErrorMessage(error, 'Could not generate more concepts.');
+			else generationErrors.value[loadingKey] = getRequestErrorMessage(error, 'No se pudo completar la generacion. Intenta nuevamente.');
 		} finally {
-			setLoadingKey(variantLoadingKeys, loadingKey, false);
-			setLoadingKey(finalizingKeys, loadingKey, false);
+			loading.value.delete(job);
 		}
 	}
 
+	const finalizeVariant = (conceptId: string) => generate('final', conceptId);
+	const generatePendingFormats = (conceptId: string) => generate('formats', conceptId);
+	const generateMoreConcepts = () => generate('concepts');
 
 	async function retryRegenerationTask(taskId: string) {
 		const task = regenerationTasks.value.find(item => item.id === taskId);
@@ -530,158 +519,59 @@ export async function useStudioConceptEditor() {
 			if (task && isConceptGenerating(task.request.conceptId)) sessionError.value = 'Espera a que termine la generación de este concepto antes de reintentar.';
 			return;
 		}
-		sessionError.value = "";
-		const slug = task.request.projectSlug;
-		const key = createFormatKey(task.request.conceptId, task.request.ratio);
-		generationErrors.value[key] = "";
-		if (task.request.sourceVariantId) review.clearRegenerationError(task.request.conceptId, task.request.ratio, task.request.sourceVariantId);
-		setLoadingKey(variantLoadingKeys, key, true);
+		await regenerate(task.request.conceptId, undefined, undefined, task);
+	}
+
+	function regenerateReviewEntry(entry: StudioReviewEntry) {
+		return regenerate(entry.conceptId, undefined, entry);
+	}
+
+	const regenerateVariant = (conceptId: string, targetSize?: '1K' | '2K' | '4K') => regenerate(conceptId, targetSize);
+
+	async function regenerate(conceptId: string, targetSize?: '1K' | '2K' | '4K', entry?: StudioReviewEntry, task?: StudioRegenerationTask) {
+		const concept = concepts.value.find(item => item.id === conceptId);
+		const format = concept ? selectedFormat(concept) : undefined;
+		const slug = task?.request.projectSlug || routeProjectSlug.value;
+		if (entry && (!slug || isConceptGenerating(conceptId))) throw new Error('Este concepto ya se está regenerando.');
+		if (!entry && !task && (!concept || !format || isConceptGenerating(conceptId))) return;
+		const ratio = task?.request.ratio ?? entry?.ratio ?? concept!.selectedRatio;
+		const existingIds = entry ? new Set(concept?.formats.find(format => format.ratio === ratio)?.variants.map(variant => variant.id)) : null;
+		if (!entry && !task) void requestPermission();
+		const key = createFormatKey(conceptId, ratio);
+		if (task) {
+			sessionError.value = '';
+			generationErrors.value[key] = '';
+			if (task.request.sourceVariantId) review.clearRegenerationError(conceptId, ratio, task.request.sourceVariantId);
+		} else if (!entry) generationErrors.value[key] = '';
+		const job = `variant:${key}`;
+		loading.value.add(job);
+		if (entry) void requestPermission();
+		const request: StudioRegenerateVariantPayload = task?.request || (entry
+			? { projectSlug: slug, conceptId, ratio, sourceVariantId: entry.variant.id, prompt: entry.variant.prompt, fromReview: true }
+			: { projectSlug: slug, conceptId, ratio, prompt: promptDrafts.value[conceptId] || format!.promptDraft, targetSize, sourceVariantId: activeVariantForFormat(format!)?.id });
 		try {
-			await enqueueConceptMutation(task.request.conceptId, async () => {
-				if (task.request.fromReview) {
-					if (!task.request.sourceVariantId || !await review.reviewMarkRegenerationSourceBad(task.request.conceptId, task.request.ratio, task.request.sourceVariantId)) {
+			await enqueueConceptMutation(conceptId, async () => {
+				if (task && request.fromReview) {
+					if (!request.sourceVariantId || !await review.reviewMarkRegenerationSourceBad(conceptId, ratio, request.sourceVariantId)) {
 						throw new Error(review.reviewError.value || 'No se pudo guardar la evaluación antes de reintentar.');
 					}
 					if (routeProjectSlug.value !== slug) return;
 				}
-				const response = await runRegeneration(task.request, task.projectName, task.conceptTitle, task.id);
-				if (routeProjectSlug.value === slug) replaceConcept(response.concept);
-			});
-		} catch (error) {
-			generationErrors.value[key] = getRequestErrorMessage(error, 'No se pudo regenerar la imagen.');
-		} finally {
-			setLoadingKey(variantLoadingKeys, key, false);
-			handledRetries.delete(taskId);
-		}
-	}
-
-	async function regenerateReviewEntry(entry: StudioReviewEntry) {
-		const slug = routeProjectSlug.value;
-		if (!slug || isConceptGenerating(entry.conceptId)) throw new Error("Este concepto ya se está regenerando.");
-		const existingIds = new Set(concepts.value.find(concept => concept.id === entry.conceptId)?.formats.find(format => format.ratio === entry.ratio)?.variants.map(variant => variant.id));
-		const key = createFormatKey(entry.conceptId, entry.ratio);
-		setLoadingKey(variantLoadingKeys, key, true);
-		void requestPermission();
-		try {
-			await enqueueConceptMutation(entry.conceptId, async () => {
-				const response = await runRegeneration(
-					{ projectSlug: slug, conceptId: entry.conceptId, ratio: entry.ratio, sourceVariantId: entry.variant.id, prompt: entry.variant.prompt, fromReview: true },
-					brief.value.projectName, entry.conceptTitle
-				);
-				if (routeProjectSlug.value !== slug) return;
+				const response = await runRegeneration(request, task?.projectName ?? brief.value.projectName, task?.conceptTitle ?? entry?.conceptTitle ?? concept!.title, task?.id);
+				if (routeProjectSlug.value !== slug || projectSlug.value !== slug) return;
 				replaceConcept(response.concept);
-				const format = response.concept.formats.find(item => item.ratio === entry.ratio);
-				if (!format?.variants.some(variant => variant.imageUrl && !existingIds.has(variant.id))) {
-					throw new Error(format?.generationError || "No se pudo regenerar. La imagen conserva la evaluación mala.");
-				}
-				void notify(`Imagen regenerada: ${entry.conceptTitle} (${entry.ratio}).`, `/studio/${slug}/concepts`);
-			});
-		} finally {
-			setLoadingKey(variantLoadingKeys, key, false);
-		}
-	}
-
-	async function regenerateVariant(conceptId: string, targetSize?: '1K' | '2K' | '4K') {
-		const concept = concepts.value.find((item) => item.id === conceptId);
-		const format = concept ? selectedFormat(concept) : null;
-
-		if (!concept || !format || isConceptGenerating(conceptId)) {
-			return;
-		}
-
-		void requestPermission();
-		const loadingKey = createFormatKey(conceptId, concept.selectedRatio);
-
-		generationErrors.value[loadingKey] = "";
-		setLoadingKey(variantLoadingKeys, loadingKey, true);
-
-		const slug = routeProjectSlug.value;
-		const sourceVariantId = activeVariantForFormat(format)?.id;
-		const prompt = promptDrafts.value[conceptId] || format.promptDraft;
-		const ratio = concept.selectedRatio;
-		try {
-			await enqueueConceptMutation(conceptId, async () => {
-				const response = await runRegeneration(
-					{ projectSlug: slug, conceptId, ratio, prompt, targetSize, sourceVariantId },
-					brief.value.projectName, concept.title
-				);
-				if (routeProjectSlug.value !== slug) return;
-
-				replaceConcept(response.concept);
+				if (task) return;
 				const generatedFormat = response.concept.formats.find(item => item.ratio === ratio);
-				const newVariant = generatedFormat?.variants.find(item =>
-					item.imageUrl && !format.variants.some(previous => previous.id === item.id),
-				);
-				if (newVariant) {
-					void notify(`Imagen regenerada: ${concept.title} (${ratio}).`, `/studio/${routeProjectSlug.value}/concepts?concept=${conceptId}&ratio=${encodeURIComponent(ratio)}`);
-				}
+				const hasNewVariant = generatedFormat?.variants.some(variant => variant.imageUrl && (existingIds ? !existingIds.has(variant.id) : !format!.variants.some(previous => previous.id === variant.id)));
+				if (entry && !hasNewVariant) throw new Error(generatedFormat?.generationError || 'No se pudo regenerar. La imagen conserva la evaluación mala.');
+				if (hasNewVariant) void notify(`Imagen regenerada: ${entry?.conceptTitle ?? concept!.title} (${ratio}).`, entry ? `/studio/${slug}/concepts` : `/studio/${routeProjectSlug.value}/concepts?concept=${conceptId}&ratio=${encodeURIComponent(ratio)}`);
 			});
 		} catch (error) {
-			generationErrors.value[loadingKey] = getRequestErrorMessage(error, "No se pudo completar la generacion. Intenta nuevamente.");
+			if (entry) throw error;
+			generationErrors.value[key] = getRequestErrorMessage(error, task ? 'No se pudo regenerar la imagen.' : 'No se pudo completar la generacion. Intenta nuevamente.');
 		} finally {
-			setLoadingKey(variantLoadingKeys, loadingKey, false);
-		}
-	}
-
-	async function generatePendingFormats(conceptId: string) {
-		const generationSlug = routeProjectSlug.value;
-		const concept = concepts.value.find((item) => item.id === conceptId);
-
-		if (!concept || isConceptGenerating(conceptId)) {
-			return;
-		}
-
-		const pendingRatios = new Set(concept.formats.filter(format => {
-            const active = format.variants.find(item => item.id === format.activeVariantId);
-            return usesPreview.value ? !active : active?.mode !== 'final';
-        }).map(format => format.ratio));
-		void requestPermission();
-		pendingFormatsLoading.value = {
-			...pendingFormatsLoading.value,
-			[conceptId]: true,
-		};
-
-		const loadingKey = createFormatKey(conceptId, concept.selectedRatio);
-		generationErrors.value[loadingKey] = '';
-		try {
-			await enqueueConceptMutation(conceptId, async () => {
-				const response = await trackStudioGeneration(regenerationTasks, { projectSlug: generationSlug, conceptId, ratio: concept.selectedRatio, prompt: "" }, brief.value.projectName, concept.title, 'formats', () => $fetch<StudioConceptMutationResponse>(
-					"/api/studio/generate-pending-formats",
-					{
-						method: "POST",
-						body: {
-							projectSlug: generationSlug,
-							conceptId,
-						},
-					},
-				), response => {
- const items = [response.concept];
- const formats = items.flatMap(item => item.formats).filter(item => pendingRatios.has(item.ratio));
- const errors = formats.filter(item => item.generationError);
- const previousIds = new Set(concept!.formats.flatMap(item => item.variants.map(variant => variant.id)));
- const variant = formats.flatMap(item => item.variants).find(item => item.imageUrl && !previousIds.has(item.id));
- const resultConcept = items.find(item => item.formats.some(format => format.variants.some(item => item.id === variant?.id))) || items[0];
- const resultFormat = resultConcept?.formats.find(format => format.variants.some(item => item.id === variant?.id));
- return { request: { projectSlug: generationSlug, conceptId: resultConcept?.id || '', ratio: resultFormat?.ratio || '', prompt: '' }, summary: `${formats.filter(format => format.variants.some(item => item.imageUrl)).length} formatos con imagen · ${errors.length} errores`, error: errors.map(item => item.generationError).join(' · ') || undefined, variantId: variant?.id, thumbnailUrl: variant?.thumbnailUrl || variant?.imageUrl };
-});
-
-				if (routeProjectSlug.value === generationSlug) replaceConcept(response.concept);
-				const generatedCount = response.concept.formats.filter(format => format.variants.some(variant =>
-					variant.imageUrl && !concept.formats.find(previous => previous.ratio === format.ratio)?.variants.some(previous => previous.id === variant.id),
-				)).length;
-				const failedCount = response.concept.formats.filter(format => Boolean(format.generationError)).length;
-				if (generatedCount || failedCount) {
-					void notify(`Formatos de ${concept.title}: ${generatedCount} ${generatedCount === 1 ? 'formato generado' : 'formatos generados'}.${failedCount ? ` ${failedCount} con errores.` : ''}`, `/studio/${generationSlug}/concepts?concept=${conceptId}`);
-				}
-			});
-		} catch (error) {
-			generationErrors.value[loadingKey] = getRequestErrorMessage(error, "No se pudo completar la generacion. Intenta nuevamente.");
-		} finally {
-			pendingFormatsLoading.value = Object.fromEntries(
-				Object.entries(pendingFormatsLoading.value).filter(
-					([key]) => key !== conceptId,
-				),
-			);
+			loading.value.delete(job);
+			if (task) handledRetries.delete(task.id);
 		}
 	}
 
@@ -705,9 +595,7 @@ export async function useStudioConceptEditor() {
 
 		delete promptDrafts.value[conceptId];
 
-		enqueueBackgroundMutation(conceptId, () =>
-			persistDiscardedConcept(conceptId),
-		);
+		enqueueBackgroundMutation("discard", { conceptId });
 	}
 
 	async function discardBadConcepts(conceptIds: string[]) {
@@ -716,7 +604,7 @@ export async function useStudioConceptEditor() {
 		discardingBadConcepts.value = true;
 		discardBadError.value = "";
 		try {
-			await Promise.all(conceptIds.map(id => conceptMutationQueue.value[id] || Promise.resolve()));
+			await Promise.all(conceptIds.map(id => conceptMutationQueue.get(id)));
 			if (conceptIds.some(isConceptGenerating)) throw new Error("Espera a que termine la generación de estos conceptos.");
 			const response = await $fetch<StudioDiscardBadConceptsResponse>(`/api/studio/projects/${encodeURIComponent(slug)}/concepts/discard-bad`, {
 				method: "PUT", body: { conceptIds },
@@ -732,49 +620,6 @@ export async function useStudioConceptEditor() {
 			return false;
 		} finally {
 			discardingBadConcepts.value = false;
-		}
-	}
-
-	async function generateMoreConcepts() {
-		const generationSlug = routeProjectSlug.value;
-		if (!routeProjectSlug.value) {
-			return;
-		}
-
-		void requestPermission();
-		loadingMoreConcepts.value = true;
-		moreConceptError.value = "";
-
-		try {
-			const response = await trackStudioGeneration(regenerationTasks, { projectSlug: generationSlug, conceptId: "", ratio: "", prompt: "" }, brief.value.projectName, `${moreConceptCount.value} conceptos nuevos`, 'concepts', () => $fetch<StudioConceptResponse>(
-				`/api/studio/projects/${generationSlug}/concepts/append`,
-				{
-					method: "POST",
-					body: {
-						count: moreConceptCount.value,
-					},
-				},
-			), response => {
- const items = response.concepts;
- const formats = items.flatMap(item => item.formats);
- const errors = formats.filter(item => item.generationError);
- const variant = formats.flatMap(item => item.variants).find(item => item.imageUrl);
- const resultConcept = items.find(item => item.formats.some(format => format.variants.some(item => item.id === variant?.id))) || items[0];
- const resultFormat = resultConcept?.formats.find(format => format.variants.some(item => item.id === variant?.id));
- return { request: { projectSlug: generationSlug, conceptId: resultConcept?.id || '', ratio: resultFormat?.ratio || '', prompt: '' }, summary: `${formats.filter(format => format.variants.some(item => item.imageUrl)).length} formatos con imagen · ${errors.length} errores`, error: errors.map(item => item.generationError).join(' · ') || undefined, variantId: variant?.id, thumbnailUrl: variant?.thumbnailUrl || variant?.imageUrl };
-});
-
-			if (routeProjectSlug.value !== generationSlug) return;
-			review.recordReviewBatch(response.concepts);
-			concepts.value = [...concepts.value, ...response.concepts];
-			notifyGeneratedBatch(response.concepts);
-		} catch (error) {
-			moreConceptError.value = getRequestErrorMessage(
-				error,
-				"Could not generate more concepts.",
-			);
-		} finally {
-			loadingMoreConcepts.value = false;
 		}
 	}
 
@@ -840,19 +685,7 @@ export async function useStudioConceptEditor() {
 				throw new Error("No se pudo preparar el ZIP de exportacion.");
 			}
 
-			const objectUrl = URL.createObjectURL(blob);
-			const contentDisposition =
-				response.headers.get("content-disposition") || "";
-			const fileNameMatch = contentDisposition.match(/filename="([^"]+)"/i);
-			const fileName = fileNameMatch?.[1] || "conceptos.zip";
-			const link = document.createElement("a");
-
-			link.href = objectUrl;
-			link.download = fileName;
-			document.body.appendChild(link);
-			link.click();
-			link.remove();
-			URL.revokeObjectURL(objectUrl);
+			downloadBlob(blob, response.headers, 'conceptos.zip');
 		} catch (error) {
 			sessionError.value = await getDownloadErrorMessage(error, "No pudimos exportar las imagenes activas del studio.");
 		} finally {
@@ -871,37 +704,22 @@ export async function useStudioConceptEditor() {
 	}
 
 	function savePromptModal() {
-		if (!promptModalConceptId.value || !canEditPromptInModal.value) {
+		if (!promptModalConceptId.value || !promptModalFormat.value) {
 			return;
 		}
 
 		const conceptId = promptModalConceptId.value;
 		const promptDraft = modalPromptDraft.value;
-		const concept = concepts.value.find((item) => item.id === conceptId);
-		const ratio = concept?.selectedRatio;
+		const ratio = promptModalFormat.value.ratio;
 
 		promptDrafts.value[conceptId] = promptDraft;
 
-		updateConcept(conceptId, (concept) => ({
-			...concept,
-			formats: concept.formats.map((format) => {
-				if (format.ratio !== concept.selectedRatio) {
-					return format;
-				}
-
-				return {
-					...format,
-					promptDraft,
-				};
-			}),
-		}));
+		updateSelectedFormat(conceptId, ratio, format => ({ ...format, promptDraft }));
 
 		closePromptModal();
 
 		if (ratio) {
-			enqueueBackgroundMutation(conceptId, () =>
-				persistPromptDraft(conceptId, ratio, promptDraft),
-			);
+			enqueueBackgroundMutation("prompt", { conceptId, ratio, promptDraft });
 		}
 	}
 
@@ -913,71 +731,6 @@ export async function useStudioConceptEditor() {
 		}
 
 		return value.length > 240 ? `${value.slice(0, 240)}...` : value;
-	}
-
-	async function persistSelectedVariant(
-		conceptId: string,
-		ratio: string,
-		activeVariantId: string,
-	) {
-		if (!routeProjectSlug.value) {
-			return;
-		}
-
-		await $fetch<{ ok: true }>(
-			`/api/studio/projects/${routeProjectSlug.value}/concepts/select-variant`,
-			{
-				method: "PUT",
-				body: {
-					conceptId,
-					ratio,
-					activeVariantId,
-				},
-			},
-		);
-	}
-
-	async function persistPromptDraft(
-		conceptId: string,
-		ratio: string,
-		promptDraft: string,
-	) {
-		if (!routeProjectSlug.value) {
-			return;
-		}
-
-		const response = await $fetch<StudioConceptMutationResponse>(
-			`/api/studio/projects/${routeProjectSlug.value}/concepts/prompt`,
-			{
-				method: "PUT",
-				body: {
-					conceptId,
-					ratio,
-					promptDraft,
-				},
-			},
-		);
-
-		replaceConcept(response.concept);
-	}
-
-	async function persistDiscardedConcept(conceptId: string) {
-		if (!routeProjectSlug.value) {
-			return;
-		}
-
-		await $fetch<StudioConceptListMutationResponse>(
-			`/api/studio/projects/${routeProjectSlug.value}/concepts/discard`,
-			{
-				method: "PUT",
-				body: {
-					conceptId,
-				},
-			},
-		);
-
-		// The concept was removed optimistically. Do not replace other concepts
-		// with a response that may predate their generation or review updates.
 	}
 
 	function formatStatusLabel(
@@ -1033,12 +786,11 @@ export async function useStudioConceptEditor() {
 		extraConceptCounts,
 		routeProjectSlug,
 		focusedConceptId,
-		hasExportableConcepts,
 		promptModalConcept,
-		canEditPromptInModal,
+		promptModalFormat,
 		promptModalDescription,
 		selectedFormat,
-		activeVariant,
+		isPendingFormat,
 		activeVariantForFormat,
 		activeVariantsByRatio,
 		selectRatio,

@@ -55,3 +55,15 @@ test('preview, empty and missing active versions are not exported', () => {
   missing.formats[0]!.activeVariantId = 'missing'
   expect(ids([preview, empty, missing], 'all')).toEqual([])
 })
+
+test('server selection looks up the active version once per unreviewed export', () => {
+  const item = concept('fixture', [null])
+  const active = item.formats[0]!.variants[1]!
+  let reads = 0
+  Object.defineProperty(active, 'id', { get() { reads++; return 'active' } })
+  for (const scope of ['good', 'mixed', 'all'] as const) {
+    reads = 0
+    expect(selectStudioExportImages([item], scope)[0]?.variant).toBe(active)
+    expect(reads).toBe(1)
+  }
+})

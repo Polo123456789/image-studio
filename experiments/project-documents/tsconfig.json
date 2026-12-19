@@ -1,0 +1,5 @@
+{
+  "extends": "../../.nuxt/tsconfig.server.json",
+  "include": ["./store.ts", "./variants.ts", "./library.ts", "./bulk.ts", "./backup.ts", "./catalog.ts", "./bootstrap.ts", "./replace.ts", "./repository.ts", "./globals.d.ts"],
+  "compilerOptions": { "noEmit": true }
+}

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -51,5 +51,18 @@ describe('generated image storage', () => {
 
   test('rechaza rutas que escapan del directorio generado', () => {
     expect(() => images.resolveGeneratedImagePath('/uploads/generated/../../local.db')).toThrow('Imagen no encontrada')
+  })
+
+  test('rejects invalid bytes without changing stored files', async () => {
+    const before = (await readdir(uploadsRoot, { recursive: true })).sort()
+    await expect(images.storeStudioImage(Buffer.from('not an image'))).rejects.toThrow()
+    expect((await readdir(uploadsRoot, { recursive: true })).sort()).toEqual(before)
+  })
+
+  test('rejects unsupported original formats without changing stored files', async () => {
+    const before = (await readdir(uploadsRoot, { recursive: true })).sort()
+    const webp = await sharp({ create: { width: 4, height: 3, channels: 3, background: '#456789' } }).webp().toBuffer()
+    await expect(images.storeStudioImage(webp)).rejects.toThrow('JPEG o PNG')
+    expect((await readdir(uploadsRoot, { recursive: true })).sort()).toEqual(before)
   })
 })

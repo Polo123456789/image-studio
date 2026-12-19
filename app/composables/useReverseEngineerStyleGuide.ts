@@ -1,14 +1,12 @@
+import type { UnwrapNestedRefs } from 'vue'
 import type { BrandOption } from '../../shared/types/brands'
 import type { AppSettingsResponse } from '../../shared/types/settings'
-import type { ReverseEngineeredStyleGuideResponse, StyleGuidePayload, StyleGuideRecord, StyleGuidesResponse } from '../../shared/types/style-guides'
+import type { ReverseEngineeredStyleGuideResponse, SelectedFileItem, StyleGuidePayload, StyleGuideRecord, StyleGuidesResponse } from '../../shared/types/style-guides'
 
 import { getRequestErrorMessage } from '~/utils/http-errors'
+import { createCrudActionRunner } from '~/utils/crud-action'
 
-interface SelectedFileItem {
-  key: string
-  file: File
-  previewUrl: string
-}
+
 
 const maxFiles = 8
 
@@ -29,6 +27,8 @@ export function useReverseEngineerStyleGuide() {
   const generationFeedbackTone = ref<'success' | 'error'>('success')
   const saveFeedback = ref('')
   const saveFeedbackTone = ref<'success' | 'error'>('success')
+  const runGeneration = createCrudActionRunner(isGenerating, generationFeedback, generationFeedbackTone)
+  const runSave = createCrudActionRunner(isSavingGuide, saveFeedback, saveFeedbackTone)
   const isDragging = ref(false)
   const showPrompt = ref(false)
   const justCopied = ref(false)
@@ -61,10 +61,6 @@ export function useReverseEngineerStyleGuide() {
       URL.revokeObjectURL(file.previewUrl)
     }
   })
-
-  function getErrorMessage(error: unknown, fallback: string) {
-    return getRequestErrorMessage(error, fallback)
-  }
 
   function formatFileSize(size: number) {
     if (size < 1024) return `${size} B`
@@ -173,11 +169,8 @@ export function useReverseEngineerStyleGuide() {
       return
     }
 
-    isGenerating.value = true
-    generationFeedback.value = ''
-    saveFeedback.value = ''
-
-    try {
+    await runGeneration(() => {
+      saveFeedback.value = ''
       const formData = new FormData()
       formData.append('description', [
         description.value.trim(),
@@ -189,11 +182,12 @@ export function useReverseEngineerStyleGuide() {
         formData.append('files', item.file)
       }
 
-      const response = await $fetch<ReverseEngineeredStyleGuideResponse>('/api/style-guides/reverse-engineer', {
+      return $fetch<ReverseEngineeredStyleGuideResponse>('/api/style-guides/reverse-engineer', {
         method: 'POST',
         body: formData
       })
 
+    }, (response) => {
       generatedContent.value = response.content
 
       if (!saveForm.name.trim()) {
@@ -202,12 +196,7 @@ export function useReverseEngineerStyleGuide() {
 
       generationFeedback.value = 'Guia generada. Revisa y guarda si te sirve.'
       generationFeedbackTone.value = 'success'
-    } catch (error) {
-      generationFeedback.value = getErrorMessage(error, 'No se pudo generar la guia.')
-      generationFeedbackTone.value = 'error'
-    } finally {
-      isGenerating.value = false
-    }
+    }, (error) => getRequestErrorMessage(error, 'No se pudo generar la guia.'))
   }
 
   async function saveGuide() {
@@ -217,29 +206,22 @@ export function useReverseEngineerStyleGuide() {
       return
     }
 
-    isSavingGuide.value = true
-    saveFeedback.value = ''
-
-    try {
+    await runSave(() => {
       const payload: StyleGuidePayload = {
         name: saveForm.name,
         content: generatedContent.value,
         brandId: brandSelection.value ? Number(brandSelection.value) : null
       }
 
-      const created = await $fetch<StyleGuideRecord>('/api/style-guides', {
+      return $fetch<StyleGuideRecord>('/api/style-guides', {
         method: 'POST',
         body: payload
       })
 
+    }, (created) => {
       saveFeedback.value = `Guia guardada como "${created.name}".`
       saveFeedbackTone.value = 'success'
-    } catch (error) {
-      saveFeedback.value = getErrorMessage(error, 'No se pudo guardar la guia.')
-      saveFeedbackTone.value = 'error'
-    } finally {
-      isSavingGuide.value = false
-    }
+    }, (error) => getRequestErrorMessage(error, 'No se pudo guardar la guia.'))
   }
 
   return {
@@ -276,3 +258,5 @@ export function useReverseEngineerStyleGuide() {
     saveGuide
   }
 }
+
+export type ReverseEngineerSession = UnwrapNestedRefs<ReturnType<typeof useReverseEngineerStyleGuide>>

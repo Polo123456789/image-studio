@@ -12,26 +12,26 @@
       <div class="px-6 py-6">
         <div
           class="group relative overflow-hidden rounded-xl border-2 border-dashed transition-all duration-200"
-          :class="isDragging
+          :class="session.isDragging
             ? 'border-accent bg-accent/5'
-            : selectedFiles.length
+            : session.selectedFiles.length
               ? 'border-border bg-surface-2/30'
               : 'border-border hover:border-accent/30 hover:bg-surface-2/20'"
-          @dragenter.prevent="$emit('drag-state-change', true)"
-          @dragover.prevent="$emit('drag-state-change', true)"
-          @dragleave.prevent="$emit('drag-state-change', false)"
-          @drop.prevent="$emit('drop', $event)"
+          @dragenter.prevent="session.isDragging = true"
+          @dragover.prevent="session.isDragging = true"
+          @dragleave.prevent="session.isDragging = false"
+          @drop.prevent="session.handleDrop($event)"
         >
-          <div v-if="!selectedFiles.length" class="flex flex-col items-center gap-4 px-6 py-12 text-center">
+          <div v-if="!session.selectedFiles.length" class="flex flex-col items-center gap-4 px-6 py-12 text-center">
             <div
               class="flex h-14 w-14 items-center justify-center rounded-2xl transition-colors duration-200"
-              :class="isDragging ? 'bg-accent/15 text-accent' : 'bg-surface-2 text-text-muted'"
+              :class="session.isDragging ? 'bg-accent/15 text-accent' : 'bg-surface-2 text-text-muted'"
             >
               <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4" /><polyline points="17 8 12 3 7 8" /><line x1="12" y1="3" x2="12" y2="15" /></svg>
             </div>
             <div>
               <p class="text-sm text-text">
-                {{ isDragging ? 'Suelta las imagenes aqui' : 'Arrastra imagenes o seleccionalas' }}
+                {{ session.isDragging ? 'Suelta las imagenes aqui' : 'Arrastra imagenes o seleccionalas' }}
               </p>
               <p class="mt-1.5 text-xs text-text-muted">JPG, PNG o WEBP</p>
             </div>
@@ -42,7 +42,7 @@
                 type="file"
                 accept="image/jpeg,image/png,image/webp"
                 multiple
-                @change="$emit('file-selection', $event)"
+                @change="session.handleFileSelection($event)"
               >
             </label>
           </div>
@@ -50,7 +50,7 @@
           <div v-else class="p-3">
             <div class="grid grid-cols-2 gap-2">
               <div
-                v-for="file in selectedFiles"
+                v-for="file in session.selectedFiles"
                 :key="file.key"
                 class="group/card relative overflow-hidden rounded-lg"
               >
@@ -65,12 +65,12 @@
                   <div class="flex items-end justify-between p-2.5">
                     <div class="min-w-0 flex-1">
                       <p class="truncate text-xs font-medium text-white">{{ file.file.name }}</p>
-                      <p class="mt-0.5 font-mono text-[10px] text-white/60">{{ formatFileSize(file.file.size) }}</p>
+                      <p class="mt-0.5 font-mono text-[10px] text-white/60">{{ session.formatFileSize(file.file.size) }}</p>
                     </div>
                     <button
                       type="button"
                       class="ml-2 flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-white/15 text-white/80 backdrop-blur-sm transition hover:bg-danger/80 hover:text-white"
-                      @click="$emit('remove-file', file.key)"
+                      @click="session.removeFile(file.key)"
                     >
                       <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
                     </button>
@@ -79,30 +79,30 @@
               </div>
 
               <label
-                v-if="selectedFiles.length < maxFiles"
+                v-if="session.selectedFiles.length < session.maxFiles"
                 class="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-border bg-surface-2/30 transition-colors hover:border-accent/30 hover:bg-surface-2/50"
-                :class="selectedFiles.length % 2 === 0 ? 'col-span-2 py-6' : 'aspect-[4/3]'"
+                :class="session.selectedFiles.length % 2 === 0 ? 'col-span-2 py-6' : 'aspect-[4/3]'"
               >
                 <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="text-text-muted"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
-                <span class="text-[10px] text-text-muted">{{ maxFiles - selectedFiles.length }} mas</span>
+                <span class="text-[10px] text-text-muted">{{ session.maxFiles - session.selectedFiles.length }} mas</span>
                 <input
                   class="sr-only"
                   type="file"
                   accept="image/jpeg,image/png,image/webp"
                   multiple
-                  @change="$emit('file-selection', $event)"
+                  @change="session.handleFileSelection($event)"
                 >
               </label>
             </div>
 
             <div class="mt-3 flex items-center justify-between rounded-lg bg-surface-2/60 px-3 py-2">
               <span class="font-mono text-[10px] text-text-muted">
-                {{ selectedFiles.length }}/{{ maxFiles }} referencias
+                {{ session.selectedFiles.length }}/{{ session.maxFiles }} referencias
               </span>
               <button
                 type="button"
                 class="text-[10px] text-text-muted transition hover:text-danger"
-                @click="$emit('clear-files')"
+                @click="session.clearFiles()"
               >
                 Quitar todas
               </button>
@@ -118,24 +118,24 @@
         <h2 class="mt-1.5 text-xl text-text">Contexto y configuracion</h2>
       </div>
 
-      <form class="space-y-5 px-6 py-6" @submit.prevent="$emit('generate-guide')">
+      <form class="space-y-5 px-6 py-6" @submit.prevent="session.generateGuide()">
         <div class="grid gap-4 sm:grid-cols-[minmax(0,1fr)_160px]">
           <label class="block text-xs font-medium text-text-muted">
             Nombre sugerido
             <AppInput
-              :model-value="saveForm.name"
+              :model-value="session.saveForm.name"
               class="mt-1.5"
               maxlength="120"
               placeholder="Ej. Campana editorial premium"
-              @update:model-value="$emit('update:save-name', $event)"
+              @update:model-value="session.saveForm.name = String($event)"
             />
           </label>
 
           <label class="block text-xs font-medium text-text-muted">
             Marca
-            <AppSelect :model-value="brandSelection" class="mt-1.5" @update:model-value="$emit('update:brand-selection', $event)">
+            <AppSelect :model-value="session.brandSelection" class="mt-1.5" @update:model-value="session.brandSelection = String($event)">
               <option value="">Global</option>
-              <option v-for="brand in brandOptions" :key="brand.id" :value="String(brand.id)">
+              <option v-for="brand in session.brandOptions" :key="brand.id" :value="String(brand.id)">
                 {{ brand.name }}
               </option>
             </AppSelect>
@@ -145,11 +145,11 @@
         <label class="block text-xs font-medium text-text-muted">
           Descripcion adicional
           <AppTextarea
-            :model-value="description"
+            :model-value="session.description"
             class="mt-1.5"
             :rows="3"
             placeholder="Ej. Marca de skincare premium, suele hablarle a mujeres de 30-45, evita humor y tonos estridentes."
-            @update:model-value="$emit('update:description', $event)"
+            @update:model-value="session.description = String($event)"
           />
         </label>
 
@@ -157,19 +157,19 @@
           <button
             type="button"
             class="flex w-full items-center justify-between px-4 py-3 text-left"
-            @click="$emit('toggle-prompt')"
+            @click="session.showPrompt = !session.showPrompt"
           >
             <div class="flex items-center gap-2">
               <svg
                 xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24"
                 fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"
                 class="text-text-muted transition-transform duration-200"
-                :class="showPrompt ? 'rotate-90' : ''"
+                :class="session.showPrompt ? 'rotate-90' : ''"
               ><polyline points="9 18 15 12 9 6" /></svg>
               <span class="text-xs font-medium text-text-muted">Prompt maestro</span>
             </div>
             <span
-              v-if="isPromptModified"
+              v-if="session.isPromptModified"
               class="rounded-full bg-accent/12 px-2 py-0.5 text-[10px] font-medium text-accent"
             >
               Modificado
@@ -184,20 +184,20 @@
             leave-from-class="max-h-[600px] opacity-100"
             leave-to-class="max-h-0 opacity-0"
           >
-            <div v-show="showPrompt" class="overflow-hidden">
+            <div v-show="session.showPrompt" class="overflow-hidden">
               <div class="space-y-3 px-4 pb-4">
                 <AppTextarea
-                  :model-value="promptDraft"
+                  :model-value="session.promptDraft"
                   class="min-h-[200px] font-mono text-[12px] leading-6"
                   :rows="10"
                   placeholder="Prompt maestro para reconstruir la guia de estilo."
-                  @update:model-value="$emit('update:prompt-draft', $event)"
+                  @update:model-value="session.promptDraft = String($event)"
                 />
                 <button
-                  v-if="isPromptModified"
+                  v-if="session.isPromptModified"
                   type="button"
                   class="text-[11px] text-text-muted transition hover:text-accent"
-                  @click="$emit('restore-prompt')"
+                  @click="session.restorePrompt()"
                 >
                   Restaurar prompt original
                 </button>
@@ -210,22 +210,22 @@
           <button
             type="button"
             class="text-xs text-text-muted transition hover:text-text"
-            @click="$emit('reset-input')"
+            @click="session.resetInput()"
           >
             Limpiar todo
           </button>
 
           <div class="flex items-center gap-3">
             <p
-              v-if="generationFeedback"
+              v-if="session.generationFeedback"
               class="max-w-[200px] text-right text-xs leading-4"
-              :class="generationFeedbackClass"
+              :class="session.generationFeedbackClass"
             >
-              {{ generationFeedback }}
+              {{ session.generationFeedback }}
             </p>
 
-            <AppButton type="submit" :disabled="isGenerating || !canGenerate">
-              {{ isGenerating ? 'Analizando...' : 'Generar guia' }}
+            <AppButton type="submit" :disabled="session.isGenerating || !session.canGenerate">
+              {{ session.isGenerating ? 'Analizando...' : 'Generar guia' }}
             </AppButton>
           </div>
         </div>
@@ -235,50 +235,12 @@
 </template>
 
 <script setup lang="ts">
-import type { BrandOption } from '../../../shared/types/brands'
+import type { ReverseEngineerSession } from '~/composables/useReverseEngineerStyleGuide'
 
 import AppButton from '~/components/base/AppButton.vue'
 import AppInput from '~/components/base/AppInput.vue'
 import AppSelect from '~/components/base/AppSelect.vue'
 import AppTextarea from '~/components/base/AppTextarea.vue'
 
-interface SelectedFileItem {
-  key: string
-  file: File
-  previewUrl: string
-}
-
-defineProps<{
-  maxFiles: number
-  isDragging: boolean
-  selectedFiles: SelectedFileItem[]
-  saveForm: { name: string }
-  brandSelection: string
-  brandOptions: BrandOption[]
-  description: string
-  promptDraft: string
-  showPrompt: boolean
-  isPromptModified: boolean
-  generationFeedback: string
-  generationFeedbackClass: string
-  isGenerating: boolean
-  canGenerate: boolean
-  formatFileSize: (size: number) => string
-}>()
-
-defineEmits<{
-  'drag-state-change': [value: boolean]
-  drop: [event: DragEvent]
-  'file-selection': [event: Event]
-  'remove-file': [key: string]
-  'clear-files': []
-  'update:save-name': [value: string | number]
-  'update:brand-selection': [value: string | number]
-  'update:description': [value: string | number]
-  'toggle-prompt': []
-  'update:prompt-draft': [value: string | number]
-  'restore-prompt': []
-  'reset-input': []
-  'generate-guide': []
-}>()
+defineProps<{ session: ReverseEngineerSession }>()
 </script>

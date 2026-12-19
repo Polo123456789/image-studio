@@ -229,9 +229,16 @@ const emit = defineEmits<{
   assetsUploaded: []
 }>()
 
-const search = ref('')
-const activeBrandFilter = ref<string>('all')
 const localSelection = ref<number[]>([])
+const { search, activeBrandFilter, brandFilters, filteredAssets } = useAssetFilters(
+  () => props.assets,
+  (a, b) => Number(isSelected(b.id)) - Number(isSelected(a.id)) || brandPriority(a) - brandPriority(b)
+)
+
+function brandPriority(asset: AssetRecord) {
+  return asset.brandName === props.brandName ? 0 : asset.brandId === null ? 1 : 2
+}
+
 const isDragging = ref(false)
 const uploading = ref(false)
 const uploadFeedback = ref('')
@@ -258,75 +265,6 @@ watch(() => props.open, (isOpen) => {
       searchInputRef.value?.focus()
     })
   }
-})
-
-// Brand filter pills
-const brandFilters = computed(() => {
-  const filters: { id: string, label: string, count: number }[] = [
-    { id: 'all', label: 'Todos', count: props.assets.length },
-    { id: 'global', label: 'Global', count: props.assets.filter(a => a.brandId === null).length },
-  ]
-
-  const brandCounts = new Map<number, { name: string, count: number }>()
-
-  for (const asset of props.assets) {
-    if (asset.brandId !== null && asset.brandName) {
-      const existing = brandCounts.get(asset.brandId)
-
-      if (existing) {
-        existing.count++
-      } else {
-        brandCounts.set(asset.brandId, { name: asset.brandName, count: 1 })
-      }
-    }
-  }
-
-  for (const [id, { name, count }] of brandCounts) {
-    filters.push({ id: String(id), label: name, count })
-  }
-
-  return filters
-})
-
-// Filtered + sorted assets
-const filteredAssets = computed(() => {
-  let result = [...props.assets]
-
-  if (activeBrandFilter.value === 'global') {
-    result = result.filter(a => a.brandId === null)
-  } else if (activeBrandFilter.value !== 'all') {
-    const brandId = Number(activeBrandFilter.value)
-    result = result.filter(a => a.brandId === brandId)
-  }
-
-  const term = search.value.trim().toLowerCase()
-
-  if (term) {
-    result = result.filter((asset) => {
-      const haystack = [
-        asset.name,
-        asset.brandName || '',
-        asset.description,
-        asset.tags.join(' '),
-      ].join(' ').toLowerCase()
-
-      return haystack.includes(term)
-    })
-  }
-
-  return result.sort((a, b) => {
-    const aSelected = localSelection.value.includes(a.id) ? 0 : 1
-    const bSelected = localSelection.value.includes(b.id) ? 0 : 1
-
-    if (aSelected !== bSelected) return aSelected - bSelected
-
-    const aPriority = a.brandName === props.brandName ? 0 : a.brandId === null ? 1 : 2
-    const bPriority = b.brandName === props.brandName ? 0 : b.brandId === null ? 1 : 2
-
-    if (aPriority !== bPriority) return aPriority - bPriority
-
-    return b.createdAt.localeCompare(a.createdAt)
-  })
 })
 
 function isSelected(id: number) {

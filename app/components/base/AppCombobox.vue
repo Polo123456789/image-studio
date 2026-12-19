@@ -83,8 +83,8 @@
             ><polyline points="20 6 9 17 4 12" /></svg>
           </div>
 
-          <template v-if="groupedOptions.length">
-            <template v-for="group in groupedOptions" :key="group.label ?? '__ungrouped'">
+          <template v-if="optionsByGroup.groups.length">
+            <template v-for="group in optionsByGroup.groups" :key="group.label ?? '__ungrouped'">
               <div v-if="group.label" class="px-3 pb-1 pt-2.5 font-mono text-[10px] uppercase tracking-[0.2em] text-text-muted">
                 {{ group.label }}
               </div>
@@ -93,8 +93,8 @@
                 v-for="(option, idx) in group.items"
                 :key="option.value"
                 class="flex cursor-pointer items-center gap-2 px-3 py-2 text-sm transition"
-                :class="flatIndex(group, idx) === focusedIndex ? 'bg-accent/10 text-text' : 'text-text hover:bg-surface-2'"
-                @mouseenter="focusedIndex = flatIndex(group, idx)"
+                :class="group.start + idx === focusedIndex ? 'bg-accent/10 text-text' : 'text-text hover:bg-surface-2'"
+                @mouseenter="focusedIndex = group.start + idx"
                 @click="selectOption(option)"
               >
                 <span class="min-w-0 flex-1 truncate">{{ option.label }}</span>
@@ -122,11 +122,6 @@ export interface ComboboxOption {
   label: string
   hint?: string
   group?: string
-}
-
-interface OptionGroup {
-  label: string | null
-  items: ComboboxOption[]
 }
 
 const props = withDefaults(defineProps<{
@@ -175,36 +170,24 @@ const filteredOptions = computed(() => {
   )
 })
 
-// Group filtered options
-const groupedOptions = computed<OptionGroup[]>(() => {
-  const filtered = filteredOptions.value
-  const groups: Map<string | null, ComboboxOption[]> = new Map()
-
-  for (const option of filtered) {
-    const key = option.group ?? null
-    if (!groups.has(key)) groups.set(key, [])
-    groups.get(key)!.push(option)
+// Mouse and keyboard navigation use the same first-seen group order.
+const optionsByGroup = computed(() => {
+  const byLabel = new Map<string | null, ComboboxOption[]>()
+  for (const option of filteredOptions.value) {
+    const label = option.group ?? null
+    const items = byLabel.get(label)
+    if (items) items.push(option)
+    else byLabel.set(label, [option])
   }
 
-  const result: OptionGroup[] = []
-  for (const [label, items] of groups) {
-    result.push({ label, items })
-  }
-
-  return result
+  const flat: ComboboxOption[] = []
+  const groups = Array.from(byLabel, ([label, items]) => {
+    const start = flat.length
+    for (const item of items) flat.push(item)
+    return { label, items, start }
+  })
+  return { groups, flat }
 })
-
-// Total flat items count (for keyboard navigation)
-const flatItems = computed(() => groupedOptions.value.flatMap((g) => g.items))
-
-function flatIndex(group: OptionGroup, idxInGroup: number): number {
-  let count = 0
-  for (const g of groupedOptions.value) {
-    if (g === group) return count + idxInGroup
-    count += g.items.length
-  }
-  return count + idxInGroup
-}
 
 // Position the panel beneath the trigger
 function positionPanel() {
@@ -249,7 +232,7 @@ function openAndFocusFirst() {
 
 function openAndFocusLast() {
   if (!open.value) openDropdown()
-  focusedIndex.value = flatItems.value.length - 1
+  focusedIndex.value = optionsByGroup.value.flat.length - 1
 }
 
 function close() {
@@ -274,12 +257,12 @@ function selectFocused() {
     return
   }
 
-  const item = flatItems.value[focusedIndex.value]
+  const item = optionsByGroup.value.flat[focusedIndex.value]
   if (item) selectOption(item)
 }
 
 function focusNext() {
-  const max = flatItems.value.length - 1
+  const max = optionsByGroup.value.flat.length - 1
   if (focusedIndex.value < max) focusedIndex.value++
 }
 

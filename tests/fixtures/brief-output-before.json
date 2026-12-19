@@ -1,0 +1,31 @@
+{
+  "templates": {
+    "new": "        <div class=\"grid gap-8 sm:grid-cols-3\">\n          <StudioFieldSection title=\"Formatos\">\n            <StudioChipMultiSelect v-model=\"selectedRatios\" :options=\"aspectRatios\" />\n          </StudioFieldSection>\n\n          <StudioFieldSection title=\"Resolucion final\">\n            <AppSelect v-model=\"form.resolution\">\n              <option v-for=\"resolution in resolutions\" :key=\"resolution\" :value=\"resolution\">\n                {{ resolution }}\n              </option>\n            </AppSelect>\n            <p v-if=\"form.resolution.includes('4K')\" class=\"mt-2 text-xs leading-5 text-text-muted\">\n              Primero se generan previews en 1K. Aprueba cada formato para generar su final 4K.\n            </p>\n          </StudioFieldSection>\n\n          <StudioFieldSection title=\"Conceptos a proponer\">\n            <AppSelect v-model=\"form.conceptCount\">\n              <option v-for=\"count in conceptCounts\" :key=\"count\" :value=\"count\">\n                {{ count }} conceptos\n              </option>\n            </AppSelect>\n          </StudioFieldSection>\n        </div>\n\n",
+    "edit": "        <div class=\"grid gap-8 sm:grid-cols-3\">\n          <StudioFieldSection title=\"Formatos\">\n            <StudioChipMultiSelect v-model=\"selectedRatios\" :options=\"aspectRatios\" />\n          </StudioFieldSection>\n\n          <StudioFieldSection title=\"Resolucion final\">\n            <AppSelect v-model=\"form.resolution\">\n              <option v-for=\"resolution in resolutions\" :key=\"resolution\" :value=\"resolution\">\n                {{ resolution }}\n              </option>\n            </AppSelect>\n            <p v-if=\"form.resolution.includes('4K')\" class=\"mt-2 text-xs leading-5 text-text-muted\">\n              Primero se generan previews en 1K. Aprueba cada formato para generar su final 4K.\n            </p>\n          </StudioFieldSection>\n\n          <StudioFieldSection title=\"Conceptos a proponer\">\n            <AppSelect v-model=\"form.conceptCount\">\n              <option v-for=\"count in conceptCounts\" :key=\"count\" :value=\"count\">\n                {{ count }} conceptos\n              </option>\n            </AppSelect>\n          </StudioFieldSection>\n        </div>\n\n"
+  },
+  "constants": {
+    "studioAspectRatios": [
+      "1:1",
+      "4:5",
+      "3:4",
+      "16:9",
+      "9:16",
+      "21:9"
+    ],
+    "studioResolutions": [
+      "1K rapido",
+      "2K estandar",
+      "4K alta calidad"
+    ],
+    "studioConceptCounts": [
+      2,
+      3,
+      4,
+      6
+    ],
+    "defaultStudioAspectRatios": [
+      "1:1",
+      "9:16"
+    ]
+  }
+}

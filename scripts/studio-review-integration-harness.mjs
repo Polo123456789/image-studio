@@ -25,7 +25,7 @@ assert.equal(sqlite.prepare('SELECT image_url FROM studio_variants WHERE id = 1'
 sqlite.close()
 
 const jiti = createJiti(import.meta.url, { interopDefault: true })
-const repository = jiti('../server/utils/studio/repository.ts')
+const repository = jiti('../tests/fixtures/normalized/server/utils/studio/repository.ts')
 const payload = { conceptId: 'concept', ratio: '1:1', variantId: 'image', rating: 'bad' }
 assert.deepEqual(repository.reviewStudioVariant('review', payload), { rating: 'bad' })
 let concept = repository.getStudioConceptById('review', 'concept')

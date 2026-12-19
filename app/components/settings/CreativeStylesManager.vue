@@ -23,76 +23,49 @@
     </div>
 
     <div class="grid gap-6 p-6 xl:grid-cols-[340px_minmax(0,1fr)]">
-      <section class="overflow-hidden rounded-xl border border-border bg-surface-2/30">
-        <div class="border-b border-border px-4 py-3">
-          <div class="flex items-center justify-between gap-3">
-            <h4 class="text-sm font-medium text-text">Disponibles</h4>
-
-            <button
-              type="button"
-              class="flex items-center gap-1.5 rounded border border-border px-2.5 py-1.5 text-xs text-text-muted transition hover:border-accent/40 hover:text-text"
-              @click="startCreate"
+      <CatalogListPanel
+        v-model:search="listSearch"
+        kind="style"
+        :items="styles"
+        :selected-id="selectedStyleId"
+        :matches="(item, term) => [item.name, item.description].join(' ').toLowerCase().includes(term)"
+        @create="startCreate"
+        @select="selectStyle"
+      >
+        <template #default="{ item: style }">
+          <div class="flex items-start gap-3">
+            <img
+              v-if="style.referenceImageUrl"
+              :src="style.referenceImageUrl"
+              :alt="style.name"
+              class="h-14 w-14 shrink-0 rounded-lg border border-border object-cover"
             >
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
-              Nuevo
-            </button>
-          </div>
-
-          <div v-if="styles.length > 3" class="mt-3">
-            <AppInput
-              v-model="listSearch"
-              placeholder="Filtrar por nombre..."
-              class="!py-2 !text-xs"
-            />
-          </div>
-        </div>
-
-        <div v-if="filteredStyles.length" class="max-h-[540px] overflow-y-auto p-2">
-          <button
-            v-for="style in filteredStyles"
-            :key="style.id"
-            type="button"
-            class="mb-1.5 w-full rounded-lg border px-3 py-3 text-left transition last:mb-0"
-            :class="selectedStyleId === style.id ? 'border-accent/40 bg-accent/8' : 'border-transparent hover:bg-surface-2'"
-            @click="selectStyle(style.id)"
-          >
-            <div class="flex items-start gap-3">
-              <img
-                v-if="style.referenceImageUrl"
-                :src="style.referenceImageUrl"
-                :alt="style.name"
-                class="h-14 w-14 shrink-0 rounded-lg border border-border object-cover"
-              >
-              <div v-else class="flex h-14 w-14 shrink-0 items-center justify-center rounded-lg border border-border bg-surface text-text-muted">
-                <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" /><circle cx="9" cy="9" r="2" /><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" /></svg>
-              </div>
-
-              <div class="min-w-0 flex-1">
-                <div class="flex items-center gap-2">
-                  <p class="min-w-0 flex-1 truncate text-sm text-text">{{ style.name }}</p>
-                  <span
-                    class="rounded-full px-2 py-0.5 text-[10px] font-medium"
-                    :class="style.isActive ? 'bg-accent/12 text-accent' : 'bg-surface text-text-muted'"
-                  >
-                    {{ style.isActive ? 'Activo' : 'Pausado' }}
-                  </span>
-                </div>
-                <p v-if="style.description" class="mt-1.5 line-clamp-2 text-xs leading-5 text-text-muted">
-                  {{ style.description }}
-                </p>
-              </div>
+            <div v-else class="flex h-14 w-14 shrink-0 items-center justify-center rounded-lg border border-border bg-surface text-text-muted">
+              <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" /><circle cx="9" cy="9" r="2" /><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" /></svg>
             </div>
-          </button>
-        </div>
 
-        <div v-else-if="listSearch" class="px-4 py-8 text-center text-sm text-text-muted">
-          Sin resultados para "{{ listSearch }}"
-        </div>
-
-        <div v-else class="px-5 py-10 text-center text-sm text-text-muted">
-          Todavia no hay estilos creativos configurados.
-        </div>
-      </section>
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-2">
+                <p class="min-w-0 flex-1 truncate text-sm text-text">{{ style.name }}</p>
+                <span
+                  class="rounded-full px-2 py-0.5 text-[10px] font-medium"
+                  :class="style.isActive ? 'bg-accent/12 text-accent' : 'bg-surface text-text-muted'"
+                >
+                  {{ style.isActive ? 'Activo' : 'Pausado' }}
+                </span>
+              </div>
+              <p v-if="style.description" class="mt-1.5 line-clamp-2 text-xs leading-5 text-text-muted">
+                {{ style.description }}
+              </p>
+            </div>
+          </div>
+        </template>
+        <template #empty>
+          <div class="px-5 py-10 text-center text-sm text-text-muted">
+            Todavia no hay estilos creativos configurados.
+          </div>
+        </template>
+      </CatalogListPanel>
 
       <section class="overflow-hidden rounded-xl border border-border bg-surface">
         <div class="border-b border-border px-5 py-4">
@@ -178,7 +151,7 @@
                   type="button"
                   class="rounded border border-danger/35 px-3 py-2 text-sm text-danger transition hover:bg-danger/10 disabled:opacity-50"
                   :disabled="selectedStyleId === null || uploadingReference"
-                  @click="removeReference"
+                  @click="updateReference()"
                 >
                   Quitar imagen
                 </button>
@@ -216,6 +189,7 @@
 </template>
 
 <script setup lang="ts">
+import { createCrudActionRunner } from '~/utils/crud-action'
 import type {
   CreativeStyleInput,
   CreativeStyleRecord,
@@ -224,6 +198,7 @@ import type {
 } from '../../../shared/types/creative-styles'
 
 import AppButton from '~/components/base/AppButton.vue'
+import CatalogListPanel from '~/components/base/CatalogListPanel.vue'
 import AppInput from '~/components/base/AppInput.vue'
 import AppSelect from '~/components/base/AppSelect.vue'
 import AppTextarea from '~/components/base/AppTextarea.vue'
@@ -242,6 +217,7 @@ const saving = ref(false)
 const uploadingReference = ref(false)
 const feedback = ref('')
 const feedbackTone = ref<'success' | 'error'>('success')
+const runCrudAction = createCrudActionRunner(saving, feedback, feedbackTone)
 const fileInputRef = ref<HTMLInputElement | null>(null)
 const listSearch = ref('')
 
@@ -257,21 +233,6 @@ const styles = computed(() => props.modelValue)
 const activeCount = computed(() => styles.value.filter((style) => style.isActive).length)
 const canSave = computed(() => Boolean(form.name.trim()))
 const feedbackClass = computed(() => feedbackTone.value === 'success' ? 'text-accent' : 'text-danger')
-
-const filteredStyles = computed(() => {
-  const term = listSearch.value.trim().toLowerCase()
-
-  if (!term) {
-    return styles.value
-  }
-
-  return styles.value.filter((style) => {
-    return [style.name, style.description]
-      .join(' ')
-      .toLowerCase()
-      .includes(term)
-  })
-})
 
 const positionValue = computed<string>({
   get() {
@@ -360,152 +321,94 @@ function updateStyles(nextStyles: CreativeStyleRecord[]) {
 }
 
 async function removeStyle() {
-  if (selectedStyleId.value === null) {
-    return
-  }
-
-  const confirmed = window.confirm('Se eliminara este estilo creativo. Esta accion no se puede deshacer.')
-
-  if (!confirmed) {
-    return
-  }
-
-  saving.value = true
-  feedback.value = ''
-
-  try {
-    const deletedId = selectedStyleId.value
-
-    await $fetch(`/api/creative-styles/${deletedId}`, {
-      method: 'DELETE'
-    })
-
-    const remaining = styles.value.filter((style) => style.id !== deletedId)
-    updateStyles(remaining)
-
-    feedbackTone.value = 'success'
-    feedback.value = 'Estilo eliminado.'
-
-    if (remaining.length > 0) {
-      hydrateForm(remaining[0]!.id)
-    } else {
-      startCreate()
+    if (selectedStyleId.value === null) {
+        return
     }
-  }
-  catch (error) {
-    feedback.value = getRequestErrorMessage(error, 'No se pudo eliminar el estilo creativo.')
-    feedbackTone.value = 'error'
-  }
-  finally {
-    saving.value = false
-  }
+    const confirmed = window.confirm('Se eliminara este estilo creativo. Esta accion no se puede deshacer.')
+    if (!confirmed) {
+        return
+    }
+    let deletedId: number | null = null
+    await runCrudAction(() => {
+        deletedId = selectedStyleId.value
+        return $fetch(`/api/creative-styles/${deletedId}`, {
+            method: 'DELETE'
+        })
+    }, () => {
+        const remaining = styles.value.filter((style) => style.id !== deletedId)
+        updateStyles(remaining)
+        feedbackTone.value = 'success'
+        feedback.value = 'Estilo eliminado.'
+        if (remaining.length > 0) {
+            hydrateForm(remaining[0]!.id)
+        }
+        else {
+            startCreate()
+        }
+    }, (error) => getRequestErrorMessage(error, 'No se pudo eliminar el estilo creativo.'))
 }
 
 async function saveStyle() {
-  if (!canSave.value) {
-    feedback.value = 'Completa al menos el nombre del estilo.'
-    feedbackTone.value = 'error'
-    return
-  }
-
-  saving.value = true
-  feedback.value = ''
-
-  try {
-    const payload = getPayload()
-
-    if (selectedStyleId.value === null) {
-      const response = await $fetch<CreativeStyleResponse>('/api/creative-styles', {
-        method: 'POST',
-        body: payload
-      })
-
-      updateStyles([...styles.value, response.style])
-      hydrateForm(response.style.id)
-      feedback.value = 'Estilo creado.'
-    } else {
-      const response = await $fetch<CreativeStyleResponse>(`/api/creative-styles/${selectedStyleId.value}`, {
-        method: 'PUT',
-        body: payload
-      })
-
-      updateStyles(styles.value.map((style) => style.id === response.style.id ? response.style : style))
-      hydrateForm(response.style.id)
-      feedback.value = 'Estilo actualizado.'
+    if (!canSave.value) {
+        feedback.value = 'Completa al menos el nombre del estilo.'
+        feedbackTone.value = 'error'
+        return
     }
-
-    feedbackTone.value = 'success'
-  }
-  catch (error) {
-    feedback.value = getRequestErrorMessage(error, 'No se pudo guardar el estilo creativo.')
-    feedbackTone.value = 'error'
-  }
-  finally {
-    saving.value = false
-  }
+    let creating = false
+    await runCrudAction(() => {
+        const payload = getPayload()
+        creating = selectedStyleId.value === null
+        return $fetch<CreativeStyleResponse>(creating ? '/api/creative-styles' : `/api/creative-styles/${selectedStyleId.value}`, {
+            method: creating ? 'POST' : 'PUT',
+            body: payload
+        })
+    }, (record) => {
+        updateStyles(creating
+            ? [...styles.value, record.style]
+            : styles.value.map((style) => style.id === record.style.id ? record.style : style))
+        hydrateForm(record.style.id)
+        feedback.value = creating ? 'Estilo creado.' : 'Estilo actualizado.'
+        feedbackTone.value = 'success'
+    }, (error) => getRequestErrorMessage(error, 'No se pudo guardar el estilo creativo.'))
 }
 
-async function uploadReference(file: File) {
+async function updateReference(file?: File) {
   if (selectedStyleId.value === null) {
-    feedback.value = 'Guarda el estilo antes de subir una referencia.'
-    feedbackTone.value = 'error'
-    return
-  }
-
-  uploadingReference.value = true
-  feedback.value = ''
-
-  try {
-    const formData = new FormData()
-    formData.set('file', file)
-
-    const response = await $fetch<CreativeStyleResponse>(`/api/creative-styles/${selectedStyleId.value}/reference`, {
-      method: 'POST',
-      body: formData
-    })
-
-    updateStyles(styles.value.map((style) => style.id === response.style.id ? response.style : style))
-    hydrateForm(response.style.id)
-    feedback.value = 'Referencia actualizada.'
-    feedbackTone.value = 'success'
-  }
-  catch (error) {
-    feedback.value = getRequestErrorMessage(error, 'No se pudo subir la referencia visual.')
-    feedbackTone.value = 'error'
-  }
-  finally {
-    uploadingReference.value = false
-
-    if (fileInputRef.value) {
-      fileInputRef.value.value = ''
+    if (file) {
+      feedback.value = 'Guarda el estilo antes de subir una referencia.'
+      feedbackTone.value = 'error'
     }
-  }
-}
-
-async function removeReference() {
-  if (selectedStyleId.value === null || !form.referenceImageUrl) {
     return
   }
+  if (!file && !form.referenceImageUrl) return
 
   uploadingReference.value = true
   feedback.value = ''
-
   try {
-    const response = await $fetch<CreativeStyleResponse>(`/api/creative-styles/${selectedStyleId.value}/reference`, {
-      method: 'DELETE'
-    })
+    const url = `/api/creative-styles/${selectedStyleId.value}/reference`
+    let body: FormData | undefined
+    if (file) {
+      body = new FormData()
+      body.set('file', file)
+    }
+    const { style } = await $fetch<CreativeStyleResponse>(url, body
+      ? { method: 'POST', body }
+      : { method: 'DELETE' })
 
-    updateStyles(styles.value.map((style) => style.id === response.style.id ? response.style : style))
-    hydrateForm(response.style.id)
-    feedback.value = 'Referencia eliminada.'
+    updateStyles(styles.value.map(item => item.id === style.id ? style : item))
+    hydrateForm(style.id)
+    feedback.value = file ? 'Referencia actualizada.' : 'Referencia eliminada.'
     feedbackTone.value = 'success'
   }
   catch (error) {
-    feedback.value = getRequestErrorMessage(error, 'No se pudo eliminar la referencia visual.')
+    feedback.value = getRequestErrorMessage(error, file
+      ? 'No se pudo subir la referencia visual.'
+      : 'No se pudo eliminar la referencia visual.')
     feedbackTone.value = 'error'
   }
   finally {
     uploadingReference.value = false
+    if (file && fileInputRef.value) fileInputRef.value.value = ''
   }
 }
 
@@ -514,7 +417,7 @@ function onReferenceSelected(event: Event) {
   const file = input?.files?.[0]
 
   if (file) {
-    void uploadReference(file)
+    void updateReference(file)
   }
 }
 </script>

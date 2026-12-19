@@ -4,29 +4,16 @@ import type {
   StudioBriefPayload,
   StudioConcept,
   StudioConceptFormat,
+  StudioVariantMode,
   StudioConceptSeed
 } from '../../shared/types/studio'
 import { getStudioExplorationSettings } from '../../shared/utils/studio-generation'
+import { saveStudioConceptGeneratedVariants } from './studio/repository'
 import { createGeneratedVariant } from './studio/variants'
-import { generateFinalImage } from './gemini'
-import { storeStudioImage, type StoredStudioImage } from './generated-images'
+import { generateConceptSeeds, generateFinalImage } from './gemini'
+import { storeStudioImage } from './generated-images'
 import { logServerError } from './error-logging'
 import { getStudioGenerationErrorMessage } from './studio/generation-errors'
-
-export type StoredImageGenerationResult =
-  | { image: StoredStudioImage, generationError: null }
-  | { image: null, generationError: string }
-
-export async function generateStoredFinalImage(
-  prompt: string,
-  aspectRatio: string,
-  resolution: string,
-  assetIds: number[] = [],
-  referenceImageUrl?: string
-) {
-  const generated = await generateFinalImage(prompt, aspectRatio, resolution, assetIds, referenceImageUrl)
-  return storeStudioImage(generated.data)
-}
 
 export async function generateStoredFinalImageResult(
   prompt: string,
@@ -35,10 +22,13 @@ export async function generateStoredFinalImageResult(
   assetIds: number[] = [],
   context: Record<string, string> = {},
   referenceImageUrl?: string
-): Promise<StoredImageGenerationResult> {
+) {
+  const format = { ratio: aspectRatio, promptDraft: prompt }
   try {
+    const generated = await generateFinalImage(prompt, aspectRatio, resolution, assetIds, referenceImageUrl)
     return {
-      image: await generateStoredFinalImage(prompt, aspectRatio, resolution, assetIds, referenceImageUrl),
+      ...format,
+      image: await storeStudioImage(generated.data),
       generationError: null
     }
   }
@@ -52,13 +42,49 @@ export async function generateStoredFinalImageResult(
     })
 
     return {
+      ...format,
       image: null,
       generationError
     }
   }
 }
 
-export async function createGeneratedConcept(brief: StudioBriefPayload, seed: StudioConceptSeed): Promise<StudioConcept> {
+export async function generateStudioVariant(
+  { projectSlug, conceptId, ratio }: { projectSlug: string, conceptId: string, ratio: string },
+  assetIds: number[] | undefined,
+  options: {
+    mode: StudioVariantMode
+    resolution: string
+    prompt: string
+    failurePrompt: string
+    referenceImageUrl?: string
+    reviewSourceId?: string
+    strategy?: 'reference' | 'prompt'
+  }
+) {
+  const { prompt, resolution, strategy, mode } = options
+  const result = await generateStoredFinalImageResult(
+    prompt, ratio, resolution, assetIds ?? [],
+    strategy ? { conceptId, operation: 'finalize-variant', strategy } : { conceptId, operation: 'regenerate-variant' },
+    options.referenceImageUrl
+  )
+  const concept = saveStudioConceptGeneratedVariants(projectSlug, conceptId, [{
+    ...result,
+    promptDraft: result.image ? prompt : options.failurePrompt,
+    reviewSourceId: result.image ? options.reviewSourceId : undefined
+  }], resolution, mode)
+  return { concept }
+}
+
+export async function generateStudioConcepts(brief: StudioBriefPayload) {
+  const seeds = await generateConceptSeeds(brief)
+  if (!seeds.length) {
+    throw createError({ statusCode: 502, statusMessage: 'Gemini did not generate any concepts' })
+  }
+  return Promise.all(seeds.slice(0, brief.conceptCount).map(seed => createGeneratedConcept(brief, seed)))
+}
+
+async function createGeneratedConcept(brief: StudioBriefPayload, seed: StudioConceptSeed): Promise<StudioConcept> {
   const generation = getStudioExplorationSettings(brief.resolution)
   const conceptId = `concept-${randomUUID()}`
   const sourceRatio = brief.aspectRatios[0] || '1:1'

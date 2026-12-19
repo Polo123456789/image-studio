@@ -22,6 +22,12 @@ El botón principal exporta sólo imágenes buenas. Si ninguna versión activa e
 
 ## Actualización de base de datos
 
+En la rama experimental `experiment/reduce-code-bold`, la instalación parte de una
+base vacía y usa `bun run db:migrate`. Los comandos antiguos de conversión
+`db:migrate-production`, `db:migrate-images` y `db:verify-images` se retiraron;
+no son un procedimiento de actualización de instalaciones anteriores. El respaldo
+y la restauración desde la app conservan su formato actual y sus protecciones.
+
 Antes de ejecutar la nueva versión:
 
 ```sh

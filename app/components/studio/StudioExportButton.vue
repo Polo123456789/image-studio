@@ -24,33 +24,15 @@ import type { StudioExportScope } from '#shared/studio-export'
 const props = defineProps<{ counts: Record<StudioExportScope, number>; hasReviews: boolean; loading: boolean; disabled: boolean }>()
 const noGoodImages = computed(() => props.hasReviews && props.counts.all > 0 && props.counts.good === 0)
 const emit = defineEmits<{ export: [scope: StudioExportScope] }>()
-const control = ref<HTMLElement | null>(null)
-const toggle = ref<HTMLButtonElement | null>(null)
-const open = ref(false)
+const { control, toggle, open, closeMenu } = useStudioActionMenu(() => [props.loading, props.disabled])
 const options: { scope: StudioExportScope; label: string }[] = [
   { scope: 'good', label: 'Sólo buenas' },
   { scope: 'mixed', label: 'Buenas + conceptos mixtos' },
   { scope: 'all', label: 'Todas las activas' }
 ]
-function closeMenu(restoreFocus = false) {
-  open.value = false
-  if (restoreFocus) toggle.value?.focus()
-}
 function exportScope(scope: StudioExportScope) {
   if (props.disabled || props.loading || !props.counts[scope]) return
   closeMenu()
   emit('export', scope)
 }
-function onOutside(event: Event) {
-  if (event.target instanceof Node && !control.value?.contains(event.target)) closeMenu()
-}
-watch(() => [props.loading, props.disabled], () => closeMenu())
-onMounted(() => {
-  document.addEventListener('pointerdown', onOutside)
-  document.addEventListener('focusin', onOutside)
-})
-onBeforeUnmount(() => {
-  document.removeEventListener('pointerdown', onOutside)
-  document.removeEventListener('focusin', onOutside)
-})
 </script>
