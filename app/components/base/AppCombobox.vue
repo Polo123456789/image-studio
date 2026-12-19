@@ -93,8 +93,8 @@
                 v-for="(option, idx) in group.items"
                 :key="option.value"
                 class="flex cursor-pointer items-center gap-2 px-3 py-2 text-sm transition"
-                :class="flatIndex(group, idx) === focusedIndex ? 'bg-accent/10 text-text' : 'text-text hover:bg-surface-2'"
-                @mouseenter="focusedIndex = flatIndex(group, idx)"
+                :class="group.start + idx === focusedIndex ? 'bg-accent/10 text-text' : 'text-text hover:bg-surface-2'"
+                @mouseenter="focusedIndex = group.start + idx"
                 @click="selectOption(option)"
               >
                 <span class="min-w-0 flex-1 truncate">{{ option.label }}</span>
@@ -125,6 +125,7 @@ export interface ComboboxOption {
 }
 
 interface OptionGroup {
+  start: number
   label: string | null
   items: ComboboxOption[]
 }
@@ -187,8 +188,10 @@ const groupedOptions = computed<OptionGroup[]>(() => {
   }
 
   const result: OptionGroup[] = []
+  let start = 0
   for (const [label, items] of groups) {
-    result.push({ label, items })
+    result.push({ label, items, start })
+    start += items.length
   }
 
   return result
@@ -196,15 +199,6 @@ const groupedOptions = computed<OptionGroup[]>(() => {
 
 // Total flat items count (for keyboard navigation)
 const flatItems = computed(() => groupedOptions.value.flatMap((g) => g.items))
-
-function flatIndex(group: OptionGroup, idxInGroup: number): number {
-  let count = 0
-  for (const g of groupedOptions.value) {
-    if (g === group) return count + idxInGroup
-    count += g.items.length
-  }
-  return count + idxInGroup
-}
 
 // Position the panel beneath the trigger
 function positionPanel() {

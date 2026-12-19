@@ -27,13 +27,13 @@ import { normalizeStudioBriefPayload, serializeStudioBrief, validateStudioConcep
 import { mapConceptRows, mapProject, mapProjectListItem } from './mappers'
 import {
   appendProjectConcepts,
+  replaceProjectConcepts,
   persistDiscardedConcept,
   persistGeneratedFormats,
   persistFormatPrompt,
-  persistFormatGenerationError,
-  persistGeneratedVariant,
   persistSelectedVariant,
-  replaceProjectConcepts
+  type StudioFormatGenerationOutcome,
+  type PersistedImage
 } from './persistence'
 import type {
   StudioConceptFormatRow,
@@ -424,7 +424,8 @@ export function appendStudioConcepts(slug: string, concepts: StudioConcept[]): S
 
   appendProjectConcepts(project.id, normalizedConcepts)
 
-  return normalizedConcepts.map((concept) => getStudioConceptById(slug, concept.id))
+  const saved = new Map(getStudioProjectBySlug(slug).concepts.map(concept => [concept.id, concept]))
+  return normalizedConcepts.map(concept => ensureConcept(saved.get(concept.id)))
 }
 
 export function updateStudioConceptSelectedVariant(
@@ -500,8 +501,7 @@ export function addStudioConceptVariant(
   ratio: string,
   mode: StudioVariantMode,
   prompt: string,
-  image: Pick<StudioConcept['formats'][number]['variants'][number],
-    'imageUrl' | 'thumbnailUrl' | 'imageMimeType' | 'imageFileSize' | 'imageWidth' | 'imageHeight' | 'imageHash'>,
+  image: PersistedImage,
   resolution?: string,
   reviewSourceVariantId?: string
 ): StudioConcept {
@@ -512,14 +512,9 @@ export function addStudioConceptVariant(
 
   if (reviewSourceVariantId) getStudioVariantRow(formatRow.id, reviewSourceVariantId)
 
-  persistGeneratedVariant(project.id, conceptRow, formatRow.id, {
-    conceptId,
-    ratio,
-    mode,
-    prompt,
-    image,
-    resolution
-  })
+  persistGeneratedFormats(project.id, conceptRow, [
+    { formatRow, ratio, promptDraft: prompt, image, generationError: null }
+  ], resolution, mode)
 
   return getStudioConceptById(slug, conceptId)
 }
@@ -535,13 +530,7 @@ export function markStudioConceptFormatGenerationFailed(
   const conceptRow = getStudioConceptRow(project.id, conceptId)
   const formatRow = getStudioConceptFormatRow(conceptRow.id, ratio)
 
-  persistFormatGenerationError(
-    project.id,
-    conceptRow.id,
-    formatRow.id,
-    promptDraft,
-    generationError
-  )
+  persistFormatPrompt(project.id, conceptRow.id, formatRow.id, promptDraft, generationError)
 
   return getStudioConceptById(slug, conceptId)
 }
@@ -549,14 +538,7 @@ export function markStudioConceptFormatGenerationFailed(
 export function saveStudioConceptGeneratedVariants(
   slug: string,
   conceptId: string,
-  generatedFormats: Array<{
-    ratio: string
-    promptDraft: string
-    image: Pick<StudioConcept['formats'][number]['variants'][number],
-      'imageUrl' | 'thumbnailUrl' | 'imageMimeType' | 'imageFileSize' | 'imageWidth' | 'imageHeight' | 'imageHash'>
-      | null
-    generationError: string | null
-  }>,
+  generatedFormats: StudioFormatGenerationOutcome[],
   resolution: string,
   mode: StudioVariantMode = 'final'
 ): StudioConcept {

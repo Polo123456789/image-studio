@@ -1,3 +1,4 @@
+import { getCurrentScope } from 'vue'
 import { trackStudioGeneration } from '../utils/studio-regenerations'
 import type {
 	StudioConcept,
@@ -35,8 +36,6 @@ export async function useStudioConceptEditor() {
 		pausedCreativeStyles,
 		hasGeneratedConcepts,
 		confirmedReviewRatings,
-		isGeneratingConcepts,
-		generationMessage,
 		setProject,
 	} = useStudioSession();
 
@@ -44,7 +43,7 @@ export async function useStudioConceptEditor() {
 	const finalizationStrategies = ref<Record<string, StudioFinalizationStrategy>>({});
 	const finalizingKeys = ref<Record<string, boolean>>({});
 	const generationErrors = ref<Record<string, string>>({});
-	const pending = ref(isGeneratingConcepts.value && !concepts.value.length);
+	const pending = ref(false);
 	const initialLoadError = ref("");
 	const sessionError = ref("");
 	const variantLoadingKeys = ref<Record<string, boolean>>({});
@@ -69,56 +68,47 @@ export async function useStudioConceptEditor() {
 		() => routeParamSlug.value || projectSlug.value,
 	);
 
+	// Capture the editor's scope before fetching so its watchers stop on navigation.
+	const editorScope = getCurrentScope()!;
+	const review = useStudioReview(concepts, routeProjectSlug, regenerateReviewEntry, entry => dotState.value !== "running" && !isConceptGenerating(entry.conceptId), confirmedReviewRatings);
+
 	if (!routeProjectSlug.value) {
 		await router.replace("/studio");
 	}
 
-	if (routeParamSlug.value) {
+	const requestedSlug = routeParamSlug.value;
+	if (requestedSlug) {
 		try {
 			const response = await $fetch<StudioProjectResponse>(
-				`/api/studio/projects/${routeProjectSlug.value}`,
+				`/api/studio/projects/${requestedSlug}`,
 			);
-			setProject(response.project);
+			if (editorScope.active && routeParamSlug.value === requestedSlug) setProject(response.project);
 		} catch (error) {
 			initialLoadError.value = getRequestErrorMessage(error, "No se pudo cargar el proyecto.");
-			pending.value = false;
-			isGeneratingConcepts.value = false;
-			generationMessage.value = "";
 		}
 	}
 
-	if (concepts.value.length) {
-		isGeneratingConcepts.value = false;
-		generationMessage.value = "";
+	if (editorScope.active && routeParamSlug.value === requestedSlug && !initialLoadError.value) {
+		editorScope.run(() => {
+			void ensureInitialConcepts();
+			watch(concepts, syncPromptDrafts, { deep: true, immediate: true });
+			watch(
+				() => [route.query.concept, route.query.ratio, route.query.variant, route.query.taskFocus],
+				async () => {
+					await applyLibraryFocusFromRoute();
+					if (!editorScope.active) return;
+					const retryId = typeof route.query.retryRegeneration === "string" ? route.query.retryRegeneration : "";
+					if (!dotState.value && retryId && !handledRetries.has(retryId)) {
+						handledRetries.add(retryId);
+						// Consume the click intent so Back/Forward cannot resend a paid generation.
+						void router.replace({ query: { ...route.query, retryRegeneration: undefined } });
+						void retryRegenerationTask(retryId);
+					}
+				},
+				{ immediate: true },
+			);
+		});
 	}
-
-	const review = useStudioReview(concepts, routeProjectSlug, regenerateReviewEntry, entry => dotState.value !== "running" && !isConceptGenerating(entry.conceptId), confirmedReviewRatings);
-
-	void ensureInitialConcepts();
-	syncPromptDrafts(concepts.value);
-
-	watch(
-		concepts,
-		(nextConcepts) => {
-			syncPromptDrafts(nextConcepts);
-		},
-		{ deep: true },
-	);
-
-	watch(
-		() => [route.query.concept, route.query.ratio, route.query.variant, route.query.taskFocus],
-		async () => {
-			await applyLibraryFocusFromRoute();
-			const retryId = typeof route.query.retryRegeneration === "string" ? route.query.retryRegeneration : "";
-			if (!dotState.value && retryId && !handledRetries.has(retryId)) {
-				handledRetries.add(retryId);
-				// Consume the click intent so Back/Forward cannot resend a paid generation.
-				void router.replace({ query: { ...route.query, retryRegeneration: undefined } });
-				void retryRegenerationTask(retryId);
-			}
-		},
-		{ immediate: true },
-	);
 
 	const exportHasReviews = computed(() => activeStudioExportImages(concepts.value).some(image => image.variant.reviewRating));
 	const exportCounts = computed(() => ({
@@ -161,9 +151,8 @@ export async function useStudioConceptEditor() {
 	});
 
 	async function ensureInitialConcepts() {
-    if (dotState.value) { pending.value = false; isGeneratingConcepts.value = false; generationMessage.value = ""; return; }
 		if (
-			initialLoadError.value ||
+			dotState.value ||
 			concepts.value.length ||
 			hasGeneratedConcepts.value ||
 			!brief.value.projectName ||
@@ -172,39 +161,32 @@ export async function useStudioConceptEditor() {
 			return;
 		}
 
+		const generationSlug = routeProjectSlug.value;
+		const initialConcepts = concepts.value;
 		pending.value = true;
-		initialLoadError.value = "";
-		isGeneratingConcepts.value = true;
-		generationMessage.value =
-			"Gemini esta redactando conceptos base para este brief.";
-
 		try {
-			generationMessage.value =
-				"Generando conceptos y el primer arte de cada propuesta...";
 			const response = await $fetch<StudioConceptResponse>(
 				"/api/studio/concepts",
 				{
 					method: "POST",
 					body: {
-						projectSlug: routeProjectSlug.value,
+						projectSlug: generationSlug,
 						brief: brief.value,
 					},
 				},
 			);
 
+			// setProject replaces the array even when reopening the same slug.
+			if (projectSlug.value !== generationSlug || concepts.value !== initialConcepts) return;
 			review.recordReviewBatch(response.concepts);
 			concepts.value = response.concepts;
 			hasGeneratedConcepts.value = true;
 			notifyGeneratedBatch(response.concepts);
-			generationMessage.value = "";
-			isGeneratingConcepts.value = false;
 		} catch (error) {
 			initialLoadError.value = getRequestErrorMessage(
 				error,
 				"No pudimos generar los conceptos iniciales. Intenta nuevamente.",
 			);
-			generationMessage.value = "";
-			isGeneratingConcepts.value = false;
 		} finally {
 			pending.value = false;
 		}
@@ -886,19 +868,7 @@ export async function useStudioConceptEditor() {
 				throw new Error("No se pudo preparar el ZIP de exportacion.");
 			}
 
-			const objectUrl = URL.createObjectURL(blob);
-			const contentDisposition =
-				response.headers.get("content-disposition") || "";
-			const fileNameMatch = contentDisposition.match(/filename="([^"]+)"/i);
-			const fileName = fileNameMatch?.[1] || "conceptos.zip";
-			const link = document.createElement("a");
-
-			link.href = objectUrl;
-			link.download = fileName;
-			document.body.appendChild(link);
-			link.click();
-			link.remove();
-			URL.revokeObjectURL(objectUrl);
+			downloadBlob(blob, response.headers, "conceptos.zip");
 		} catch (error) {
 			sessionError.value = await getDownloadErrorMessage(error, "No pudimos exportar las imagenes activas del studio.");
 		} finally {
@@ -1066,7 +1036,6 @@ export async function useStudioConceptEditor() {
 		isConceptGenerating,
 		finalizeVariant,
 		concepts,
-		generationMessage,
 		pending,
 		initialLoadError,
 		sessionError,
