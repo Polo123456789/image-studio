@@ -276,7 +276,7 @@ import {
 const router = useRouter()
 const route = useRoute()
 definePageMeta({ key: route => route.fullPath })
-const { brief, concepts, isGeneratingConcepts, generationMessage, setProject, clearProject } = useStudioSession()
+const { brief, setProject, clearProject } = useStudioSession()
 const { data: styleGuideData } = await useFetch<StyleGuidesResponse>('/api/style-guides')
 const { data: creativeStyleData } = await useFetch<CreativeStylesResponse>('/api/creative-styles')
 const { data: assetData, refresh: refreshAssets } = await useFetch<AssetsResponse>('/api/assets')
@@ -475,12 +475,6 @@ async function submitBrief() {
 
     setProject(response.project)
     try { localStorage.removeItem(draftStorageKey) } catch { /* Project is already saved. */ }
-
-    if (!response.project.concepts.length) {
-      concepts.value = []
-      isGeneratingConcepts.value = true
-      generationMessage.value = 'Preparando el brief para generar conceptos.'
-    }
 
     await router.push(`/studio/${response.project.slug}/concepts`)
   }

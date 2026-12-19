@@ -54,7 +54,7 @@
           <span class="text-sm font-medium text-text">Generando conceptos iniciales...</span>
         </div>
         <p class="mt-3 max-w-2xl text-sm leading-6 text-text-muted">
-          {{ generationMessage || (usesPreview ? 'Gemini esta redactando conceptos y generando el primer preview en 1K de cada propuesta.' : 'Gemini esta redactando conceptos y generando el primer arte de cada propuesta. Esto puede tardar un poco.') }}
+          Generando conceptos y el primer arte de cada propuesta...
         </p>
         <div class="mt-4 h-1.5 overflow-hidden rounded-full bg-surface-2">
           <div class="h-full w-1/3 animate-pulse rounded-full bg-accent"></div>
@@ -262,7 +262,6 @@ const {
   generationError,
   finalizeVariant,
   concepts,
-  generationMessage,
   pending,
   initialLoadError,
   sessionError,

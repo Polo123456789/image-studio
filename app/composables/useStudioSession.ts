@@ -32,8 +32,6 @@ export function useStudioSession() {
   const pausedCreativeStyles = useState<StudioPausedCreativeStyle[]>('studio-paused-creative-styles', () => [])
   const hasGeneratedConcepts = useState<boolean>('studio-has-generated-concepts', () => false)
   const confirmedReviewRatings = useState<StudioConfirmedReviewRatings>('studio-confirmed-review-ratings', () => ({}))
-  const isGeneratingConcepts = useState<boolean>('studio-is-generating-concepts', () => false)
-  const generationMessage = useState<string>('studio-generation-message', () => '')
 
   function setProject(project: StudioProject) {
     // A fetched project is authoritative; all editor instances must share this baseline.
@@ -58,8 +56,6 @@ export function useStudioSession() {
     concepts.value = []
     pausedCreativeStyles.value = []
     hasGeneratedConcepts.value = false
-    isGeneratingConcepts.value = false
-    generationMessage.value = ''
   }
 
   return {
@@ -71,8 +67,6 @@ export function useStudioSession() {
     pausedCreativeStyles,
     hasGeneratedConcepts,
     confirmedReviewRatings,
-    isGeneratingConcepts,
-    generationMessage,
     setProject,
     clearProject
   }

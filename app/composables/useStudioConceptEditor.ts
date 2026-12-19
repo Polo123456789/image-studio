@@ -35,8 +35,6 @@ export async function useStudioConceptEditor() {
 		pausedCreativeStyles,
 		hasGeneratedConcepts,
 		confirmedReviewRatings,
-		isGeneratingConcepts,
-		generationMessage,
 		setProject,
 	} = useStudioSession();
 
@@ -44,7 +42,7 @@ export async function useStudioConceptEditor() {
 	const finalizationStrategies = ref<Record<string, StudioFinalizationStrategy>>({});
 	const finalizingKeys = ref<Record<string, boolean>>({});
 	const generationErrors = ref<Record<string, string>>({});
-	const pending = ref(isGeneratingConcepts.value && !concepts.value.length);
+	const pending = ref(false);
 	const initialLoadError = ref("");
 	const sessionError = ref("");
 	const variantLoadingKeys = ref<Record<string, boolean>>({});
@@ -81,15 +79,7 @@ export async function useStudioConceptEditor() {
 			setProject(response.project);
 		} catch (error) {
 			initialLoadError.value = getRequestErrorMessage(error, "No se pudo cargar el proyecto.");
-			pending.value = false;
-			isGeneratingConcepts.value = false;
-			generationMessage.value = "";
 		}
-	}
-
-	if (concepts.value.length) {
-		isGeneratingConcepts.value = false;
-		generationMessage.value = "";
 	}
 
 	const review = useStudioReview(concepts, routeProjectSlug, regenerateReviewEntry, entry => dotState.value !== "running" && !isConceptGenerating(entry.conceptId), confirmedReviewRatings);
@@ -161,8 +151,8 @@ export async function useStudioConceptEditor() {
 	});
 
 	async function ensureInitialConcepts() {
-    if (dotState.value) { pending.value = false; isGeneratingConcepts.value = false; generationMessage.value = ""; return; }
 		if (
+			dotState.value ||
 			initialLoadError.value ||
 			concepts.value.length ||
 			hasGeneratedConcepts.value ||
@@ -172,39 +162,32 @@ export async function useStudioConceptEditor() {
 			return;
 		}
 
+		const generationSlug = routeProjectSlug.value;
+		const initialConcepts = concepts.value;
 		pending.value = true;
-		initialLoadError.value = "";
-		isGeneratingConcepts.value = true;
-		generationMessage.value =
-			"Gemini esta redactando conceptos base para este brief.";
-
 		try {
-			generationMessage.value =
-				"Generando conceptos y el primer arte de cada propuesta...";
 			const response = await $fetch<StudioConceptResponse>(
 				"/api/studio/concepts",
 				{
 					method: "POST",
 					body: {
-						projectSlug: routeProjectSlug.value,
+						projectSlug: generationSlug,
 						brief: brief.value,
 					},
 				},
 			);
 
+			// setProject replaces the array even when reopening the same slug.
+			if (projectSlug.value !== generationSlug || concepts.value !== initialConcepts) return;
 			review.recordReviewBatch(response.concepts);
 			concepts.value = response.concepts;
 			hasGeneratedConcepts.value = true;
 			notifyGeneratedBatch(response.concepts);
-			generationMessage.value = "";
-			isGeneratingConcepts.value = false;
 		} catch (error) {
 			initialLoadError.value = getRequestErrorMessage(
 				error,
 				"No pudimos generar los conceptos iniciales. Intenta nuevamente.",
 			);
-			generationMessage.value = "";
-			isGeneratingConcepts.value = false;
 		} finally {
 			pending.value = false;
 		}
@@ -1066,7 +1049,6 @@ export async function useStudioConceptEditor() {
 		isConceptGenerating,
 		finalizeVariant,
 		concepts,
-		generationMessage,
 		pending,
 		initialLoadError,
 		sessionError,
