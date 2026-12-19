@@ -63,16 +63,11 @@ function validatePayload(payload: StyleGuidePayload) {
 
 function ensureUniqueName(name: string, brandId: number | null, excludedId?: number) {
   const existing = db.query.styleGuides.findFirst({
-    where: typeof excludedId === 'number'
-      ? and(
-        eq(styleGuides.name, name),
-        brandId === null ? isNull(styleGuides.brandId) : eq(styleGuides.brandId, brandId),
-        ne(styleGuides.id, excludedId)
-      )
-      : and(
-        eq(styleGuides.name, name),
-        brandId === null ? isNull(styleGuides.brandId) : eq(styleGuides.brandId, brandId)
-      )
+    where: and(
+      eq(styleGuides.name, name),
+      brandId === null ? isNull(styleGuides.brandId) : eq(styleGuides.brandId, brandId),
+      typeof excludedId === 'number' ? ne(styleGuides.id, excludedId) : undefined
+    )
   }).sync()
 
   if (existing && existing.id !== excludedId) {
@@ -83,13 +78,17 @@ function ensureUniqueName(name: string, brandId: number | null, excludedId?: num
   }
 }
 
-function getGuideRecordById(id: number) {
-  const record = db.select({
+function guideRecordsQuery() {
+  return db.select({
     guide: styleGuides,
     brand: brands
   })
     .from(styleGuides)
     .leftJoin(brands, eq(styleGuides.brandId, brands.id))
+}
+
+function getGuideRecordById(id: number) {
+  const record = guideRecordsQuery()
     .where(eq(styleGuides.id, id))
     .get()
 
@@ -104,12 +103,7 @@ function getGuideRecordById(id: number) {
 }
 
 export function getStyleGuides(): StyleGuidesResponse {
-  const guideRows = db.select({
-    guide: styleGuides,
-    brand: brands
-  })
-    .from(styleGuides)
-    .leftJoin(brands, eq(styleGuides.brandId, brands.id))
+  const guideRows = guideRecordsQuery()
     .orderBy(asc(styleGuides.brandId), asc(styleGuides.name))
     .all()
 
@@ -124,12 +118,7 @@ export function getStyleGuidesByIds(ids: number[]): StyleGuideRecord[] {
     return []
   }
 
-  const rows = db.select({
-    guide: styleGuides,
-    brand: brands
-  })
-    .from(styleGuides)
-    .leftJoin(brands, eq(styleGuides.brandId, brands.id))
+  const rows = guideRecordsQuery()
     .where(inArray(styleGuides.id, ids))
     .all()
 
@@ -140,28 +129,7 @@ export function getStyleGuidesByIds(ids: number[]): StyleGuideRecord[] {
     .filter((guide): guide is StyleGuideRecord => Boolean(guide))
 }
 
-export function createStyleGuide(payload: StyleGuidePayload): StyleGuideRecord {
-  const normalizedPayload = normalizePayload(payload)
-
-  validatePayload(normalizedPayload)
-  ensureUniqueName(normalizedPayload.name, normalizedPayload.brandId)
-
-  const now = new Date()
-  const result = db.insert(styleGuides)
-    .values({
-      name: normalizedPayload.name,
-      content: normalizedPayload.content,
-      brandId: normalizedPayload.brandId,
-      createdAt: now,
-      updatedAt: now
-    })
-    .returning({ id: styleGuides.id })
-    .get()
-
-  return getGuideRecordById(result.id)
-}
-
-export function updateStyleGuide(id: number, payload: StyleGuidePayload): StyleGuideRecord {
+function requireStyleGuideExists(id: number) {
   const existing = db.query.styleGuides.findFirst({
     where: eq(styleGuides.id, id)
   }).sync()
@@ -172,36 +140,35 @@ export function updateStyleGuide(id: number, payload: StyleGuidePayload): StyleG
       statusMessage: 'Style guide not found'
     })
   }
+}
 
+function saveStyleGuide(payload: StyleGuidePayload, target?: { id: number }): StyleGuideRecord {
+  if (target) requireStyleGuideExists(target.id)
   const normalizedPayload = normalizePayload(payload)
-
   validatePayload(normalizedPayload)
-  ensureUniqueName(normalizedPayload.name, normalizedPayload.brandId, id)
-
-  db.update(styleGuides)
-    .set({
-      name: normalizedPayload.name,
-      content: normalizedPayload.content,
-      brandId: normalizedPayload.brandId,
-      updatedAt: new Date()
-    })
-    .where(eq(styleGuides.id, id))
-    .run()
-
+  ensureUniqueName(normalizedPayload.name, normalizedPayload.brandId, target?.id)
+  const now = new Date()
+  const values = { ...normalizedPayload, updatedAt: now }
+  if (target) {
+    db.update(styleGuides).set(values).where(eq(styleGuides.id, target.id)).run()
+    return getGuideRecordById(target.id)
+  }
+  const { id } = db.insert(styleGuides)
+    .values({ ...values, createdAt: now })
+    .returning({ id: styleGuides.id }).get()
   return getGuideRecordById(id)
 }
 
-export function deleteStyleGuide(id: number) {
-  const existing = db.query.styleGuides.findFirst({
-    where: eq(styleGuides.id, id)
-  }).sync()
+export function createStyleGuide(payload: StyleGuidePayload): StyleGuideRecord {
+  return saveStyleGuide(payload)
+}
 
-  if (!existing) {
-    throw createError({
-      statusCode: 404,
-      statusMessage: 'Style guide not found'
-    })
-  }
+export function updateStyleGuide(id: number, payload: StyleGuidePayload): StyleGuideRecord {
+  return saveStyleGuide(payload, { id })
+}
+
+export function deleteStyleGuide(id: number) {
+  requireStyleGuideExists(id)
 
   db.delete(styleGuides)
     .where(eq(styleGuides.id, id))

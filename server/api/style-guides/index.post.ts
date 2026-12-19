@@ -1,9 +1,4 @@
-import type { StyleGuidePayload, StyleGuideRecord } from '../../../shared/types/style-guides'
-
 import { createStyleGuide } from '../../utils/style-guides'
+import { catalogCreate } from '../../utils/catalog-handlers'
 
-export default defineEventHandler(async (event): Promise<StyleGuideRecord> => {
-  const payload = await readBody<StyleGuidePayload>(event)
-
-  return createStyleGuide(payload)
-})
+export default catalogCreate(createStyleGuide)

@@ -1,9 +1,4 @@
-import type { BrandPayload, BrandRecord } from '../../../shared/types/brands'
-
 import { createBrand } from '../../utils/brands'
+import { catalogCreate } from '../../utils/catalog-handlers'
 
-export default defineEventHandler(async (event): Promise<BrandRecord> => {
-  const payload = await readBody<BrandPayload>(event)
-
-  return createBrand(payload)
-})
+export default catalogCreate(createBrand)
