@@ -1,6 +1,6 @@
-import { and, desc, eq, inArray, isNull } from 'drizzle-orm'
+import { and, count, desc, eq, inArray, isNull, notInArray } from 'drizzle-orm'
 
-import type { StudioConcept, StudioVariantMode } from '../../../shared/types/studio'
+import type { StudioConcept, StudioVariant, StudioVariantMode } from '../../../shared/types/studio'
 import { db } from '../../db/client'
 import {
   studioConceptFormats,
@@ -11,7 +11,7 @@ import {
 import type { StudioConceptFormatRow, StudioConceptRow, StudioTransaction } from './types'
 import { createGeneratedVariant } from './variants'
 
-type PersistedImage = Pick<StudioConcept['formats'][number]['variants'][number],
+export type PersistedImage = Pick<StudioVariant,
   'imageUrl' | 'thumbnailUrl' | 'imageMimeType' | 'imageFileSize' | 'imageWidth' | 'imageHeight' | 'imageHash'>
 
 export interface StudioFormatGenerationOutcome {
@@ -37,60 +37,27 @@ function createConceptFormatKey(conceptId: number, ratio: string) {
 }
 
 function discardMissingConceptRows(tx: StudioTransaction, projectId: number, concepts: StudioConcept[], now: Date) {
-  const incomingConceptIds = new Set(concepts.map((concept) => concept.id))
-  const existingConceptRows = tx.select()
-    .from(studioConcepts)
-    .where(eq(studioConcepts.projectId, projectId))
-    .all()
-
-  existingConceptRows.forEach((conceptRow) => {
-    if (incomingConceptIds.has(conceptRow.conceptKey)) {
-      return
-    }
-
-    tx.update(studioConcepts)
-      .set({
-        discardedAt: now,
-        updatedAt: now
-      })
-      .where(eq(studioConcepts.id, conceptRow.id))
-      .run()
-  })
+  tx.update(studioConcepts)
+    .set({ discardedAt: now, updatedAt: now })
+    .where(and(
+      eq(studioConcepts.projectId, projectId),
+      concepts.length ? notInArray(studioConcepts.conceptKey, concepts.map(concept => concept.id)) : undefined
+    ))
+    .run()
 }
 
-function upsertConceptRows(tx: StudioTransaction, projectId: number, concepts: StudioConcept[], now: Date) {
-  concepts.forEach((concept, conceptIndex) => {
-    tx.insert(studioConcepts)
-      .values({
-        projectId,
-        conceptKey: concept.id,
-        title: concept.title,
-        subtitle: concept.subtitle,
-        rationale: concept.rationale,
-        creativeStyleId: concept.creativeStyleId ?? null,
-        creativeStyleName: concept.creativeStyleName ?? null,
-        approvedAt: toDate(concept.approvedAt),
-        position: conceptIndex,
-        discardedAt: null,
-        createdAt: now,
-        updatedAt: now
-      })
-      .onConflictDoUpdate({
-        target: [studioConcepts.projectId, studioConcepts.conceptKey],
-        set: {
-          title: concept.title,
-          subtitle: concept.subtitle,
-          rationale: concept.rationale,
-          creativeStyleId: concept.creativeStyleId ?? null,
-          creativeStyleName: concept.creativeStyleName ?? null,
-          approvedAt: toDate(concept.approvedAt),
-          position: conceptIndex,
-          discardedAt: null,
-          updatedAt: now
-        }
-      })
-      .run()
-  })
+function conceptFields(concept: StudioConcept, position: number, now: Date) {
+  return {
+    title: concept.title,
+    subtitle: concept.subtitle,
+    rationale: concept.rationale,
+    creativeStyleId: concept.creativeStyleId ?? null,
+    creativeStyleName: concept.creativeStyleName ?? null,
+    approvedAt: toDate(concept.approvedAt),
+    position,
+    discardedAt: null,
+    updatedAt: now
+  }
 }
 
 function listPersistedConceptRows(tx: StudioTransaction, projectId: number, concepts: StudioConcept[]) {
@@ -108,27 +75,6 @@ function createConceptRowMap(conceptRows: StudioConceptRow[]) {
   return new Map(conceptRows.map((concept) => [concept.conceptKey, concept]))
 }
 
-function insertConceptRows(tx: StudioTransaction, projectId: number, concepts: StudioConcept[], startPosition: number, now: Date) {
-  concepts.forEach((concept, conceptIndex) => {
-    tx.insert(studioConcepts)
-      .values({
-        projectId,
-        conceptKey: concept.id,
-        title: concept.title,
-        subtitle: concept.subtitle,
-        rationale: concept.rationale,
-        creativeStyleId: concept.creativeStyleId ?? null,
-        creativeStyleName: concept.creativeStyleName ?? null,
-        approvedAt: toDate(concept.approvedAt),
-        position: startPosition + conceptIndex,
-        discardedAt: null,
-        createdAt: now,
-        updatedAt: now
-      })
-      .run()
-  })
-}
-
 function upsertFormatRows(
   tx: StudioTransaction,
   concepts: StudioConcept[],
@@ -143,26 +89,18 @@ function upsertFormatRows(
     }
 
     concept.formats.forEach((format) => {
+      const fields = {
+        isPreviewSource: format.isPreviewSource,
+        promptDraft: format.promptDraft,
+        generationError: format.generationError,
+        activeVariantKey: format.activeVariantId,
+        updatedAt: now
+      }
       tx.insert(studioConceptFormats)
-        .values({
-          conceptId: conceptRow.id,
-          ratio: format.ratio,
-          isPreviewSource: format.isPreviewSource,
-          promptDraft: format.promptDraft,
-          generationError: format.generationError,
-          activeVariantKey: format.activeVariantId,
-          createdAt: now,
-          updatedAt: now
-        })
+        .values({ conceptId: conceptRow.id, ratio: format.ratio, createdAt: now, ...fields })
         .onConflictDoUpdate({
           target: [studioConceptFormats.conceptId, studioConceptFormats.ratio],
-          set: {
-            isPreviewSource: format.isPreviewSource,
-            promptDraft: format.promptDraft,
-            generationError: format.generationError,
-            activeVariantKey: format.activeVariantId,
-            updatedAt: now
-          }
+          set: fields
         })
         .run()
     })
@@ -215,6 +153,22 @@ function createFormatRowMap(formatRows: StudioConceptFormatRow[]) {
   )
 }
 
+// Review state and creation time belong to the stored version and must survive an upsert.
+function variantFields(variant: StudioVariant) {
+  return {
+    label: variant.label,
+    mode: variant.mode,
+    prompt: variant.prompt,
+    imageUrl: variant.imageUrl,
+    thumbnailUrl: variant.thumbnailUrl,
+    imageMimeType: variant.imageMimeType ?? null,
+    imageFileSize: variant.imageFileSize ?? null,
+    imageWidth: variant.imageWidth ?? null,
+    imageHeight: variant.imageHeight ?? null,
+    imageHash: variant.imageHash ?? null
+  }
+}
+
 function upsertVariantRows(
   tx: StudioTransaction,
   concepts: StudioConcept[],
@@ -236,36 +190,12 @@ function upsertVariantRows(
       }
 
       format.variants.forEach((variant) => {
+        const fields = variantFields(variant)
         tx.insert(studioVariants)
-          .values({
-            formatId: formatRow.id,
-            variantKey: variant.id,
-            label: variant.label,
-            mode: variant.mode,
-            prompt: variant.prompt,
-            imageUrl: variant.imageUrl,
-            thumbnailUrl: variant.thumbnailUrl,
-            imageMimeType: variant.imageMimeType ?? null,
-            imageFileSize: variant.imageFileSize ?? null,
-            imageWidth: variant.imageWidth ?? null,
-            imageHeight: variant.imageHeight ?? null,
-            imageHash: variant.imageHash ?? null,
-            createdAt: new Date(variant.createdAt)
-          })
+          .values({ formatId: formatRow.id, variantKey: variant.id, createdAt: new Date(variant.createdAt), ...fields })
           .onConflictDoUpdate({
             target: [studioVariants.formatId, studioVariants.variantKey],
-            set: {
-              label: variant.label,
-              mode: variant.mode,
-              prompt: variant.prompt,
-              imageUrl: variant.imageUrl,
-              thumbnailUrl: variant.thumbnailUrl,
-              imageMimeType: variant.imageMimeType ?? null,
-              imageFileSize: variant.imageFileSize ?? null,
-              imageWidth: variant.imageWidth ?? null,
-              imageHeight: variant.imageHeight ?? null,
-              imageHash: variant.imageHash ?? null
-            }
+            set: fields
           })
           .run()
       })
@@ -274,59 +204,55 @@ function upsertVariantRows(
 }
 
 function countFormatVariants(tx: StudioTransaction, formatId: number) {
-  return tx.select({ id: studioVariants.id })
+  return tx.select({ total: count() })
     .from(studioVariants)
     .where(eq(studioVariants.formatId, formatId))
-    .all().length
+    .get()!.total
 }
 
-export function replaceProjectConcepts(projectId: number, concepts: StudioConcept[]) {
-  db.transaction((tx) => {
-    const now = new Date()
-    discardMissingConceptRows(tx, projectId, concepts, now)
-    upsertConceptRows(tx, projectId, concepts, now)
-
-    if (!concepts.length) {
-      touchProject(tx, projectId, now)
-
-      return
-    }
-
-    const persistedConceptRows = listPersistedConceptRows(tx, projectId, concepts)
-    const conceptRowByKey = createConceptRowMap(persistedConceptRows)
-
-    upsertFormatRows(tx, concepts, conceptRowByKey, now)
-
-    const persistedFormatRows = listPersistedFormatRows(tx, persistedConceptRows)
-
-    removeDeletedFormatRows(tx, concepts, conceptRowByKey, persistedFormatRows)
-    upsertVariantRows(tx, concepts, conceptRowByKey, createFormatRowMap(persistedFormatRows))
-    touchProject(tx, projectId, now)
-  })
+function nextConceptPosition(tx: StudioTransaction, projectId: number) {
+  const last = tx.select({ position: studioConcepts.position })
+    .from(studioConcepts)
+    .where(and(eq(studioConcepts.projectId, projectId), isNull(studioConcepts.discardedAt)))
+    .orderBy(desc(studioConcepts.position), desc(studioConcepts.id))
+    .limit(1)
+    .get()
+  return last ? last.position + 1 : 0
 }
 
 export function appendProjectConcepts(projectId: number, concepts: StudioConcept[]) {
+  persistProjectConcepts(projectId, concepts, 'append')
+}
+
+export function replaceProjectConcepts(projectId: number, concepts: StudioConcept[]) {
+  persistProjectConcepts(projectId, concepts, 'replace')
+}
+
+function persistProjectConcepts(projectId: number, concepts: StudioConcept[], mode: 'append' | 'replace') {
   db.transaction((tx) => {
     const now = new Date()
-    const lastPositionRow = tx.select({ position: studioConcepts.position })
-      .from(studioConcepts)
-      .where(and(eq(studioConcepts.projectId, projectId), isNull(studioConcepts.discardedAt)))
-      .orderBy(desc(studioConcepts.position), desc(studioConcepts.id))
-      .limit(1)
-      .get()
-    const startPosition = lastPositionRow ? lastPositionRow.position + 1 : 0
+    const start = mode === 'append' ? nextConceptPosition(tx, projectId) : 0
+    if (mode === 'replace') discardMissingConceptRows(tx, projectId, concepts, now)
 
-    insertConceptRows(tx, projectId, concepts, startPosition, now)
+    concepts.forEach((concept, index) => {
+      const fields = conceptFields(concept, start + index, now)
+      const insert = tx.insert(studioConcepts)
+        .values({ projectId, conceptKey: concept.id, createdAt: now, ...fields })
 
-    const persistedConceptRows = listPersistedConceptRows(tx, projectId, concepts)
-    const conceptRowByKey = createConceptRowMap(persistedConceptRows)
+      // An append must still fail and roll back on a duplicate concept key.
+      if (mode === 'append') insert.run()
+      else insert.onConflictDoUpdate({
+        target: [studioConcepts.projectId, studioConcepts.conceptKey],
+        set: fields
+      }).run()
+    })
 
+    const conceptRows = listPersistedConceptRows(tx, projectId, concepts)
+    const conceptRowByKey = createConceptRowMap(conceptRows)
     upsertFormatRows(tx, concepts, conceptRowByKey, now)
-
-    const persistedFormatRows = listPersistedFormatRows(tx, persistedConceptRows)
-    const formatRowByConceptAndRatio = createFormatRowMap(persistedFormatRows)
-
-    upsertVariantRows(tx, concepts, conceptRowByKey, formatRowByConceptAndRatio)
+    const formats = listPersistedFormatRows(tx, conceptRows)
+    if (mode === 'replace') removeDeletedFormatRows(tx, concepts, conceptRowByKey, formats)
+    upsertVariantRows(tx, concepts, conceptRowByKey, createFormatRowMap(formats))
     touchProject(tx, projectId, now)
   })
 }
@@ -347,13 +273,14 @@ export function persistSelectedVariant(projectId: number, formatRowId: number, a
   })
 }
 
-export function persistFormatPrompt(projectId: number, conceptRowId: number, formatRowId: number, promptDraft: string) {
+export function persistFormatPrompt(projectId: number, conceptRowId: number, formatRowId: number, promptDraft: string, generationError?: string) {
   const now = new Date()
 
   db.transaction((tx) => {
     tx.update(studioConceptFormats)
       .set({
         promptDraft,
+        generationError,
         updatedAt: now
       })
       .where(eq(studioConceptFormats.id, formatRowId))
@@ -384,106 +311,11 @@ export function persistDiscardedConcept(projectId: number, conceptRowId: number)
   })
 }
 
-export function persistGeneratedVariant(
-  projectId: number,
-  conceptRow: StudioConceptRow,
-  formatRowId: number,
-  input: {
-    conceptId: string
-    ratio: string
-    mode: StudioVariantMode
-    prompt: string
-    image: PersistedImage
-    resolution?: string
-  }
-) {
-  const now = new Date()
-
-  db.transaction((tx) => {
-    const versionNumber = countFormatVariants(tx, formatRowId) + 1
-    const variant = createGeneratedVariant(
-      input.conceptId,
-      input.ratio,
-      versionNumber,
-      input.mode,
-      input.prompt,
-      input.image,
-      input.resolution
-    )
-
-    tx.insert(studioVariants)
-      .values({
-        formatId: formatRowId,
-        variantKey: variant.id,
-        label: variant.label,
-        mode: variant.mode,
-        prompt: variant.prompt,
-        imageUrl: variant.imageUrl,
-        thumbnailUrl: variant.thumbnailUrl,
-        imageMimeType: variant.imageMimeType ?? null,
-        imageFileSize: variant.imageFileSize ?? null,
-        imageWidth: variant.imageWidth ?? null,
-        imageHeight: variant.imageHeight ?? null,
-        imageHash: variant.imageHash ?? null,
-        createdAt: new Date(variant.createdAt)
-      })
-      .run()
-
-    tx.update(studioConceptFormats)
-      .set({
-        promptDraft: input.prompt,
-        generationError: null,
-        activeVariantKey: variant.id,
-        updatedAt: now
-      })
-      .where(eq(studioConceptFormats.id, formatRowId))
-      .run()
-
-    tx.update(studioConcepts)
-      .set({
-        approvedAt: conceptRow.approvedAt || (input.mode === 'final' ? now : null),
-        updatedAt: now
-      })
-      .where(eq(studioConcepts.id, conceptRow.id))
-      .run()
-
-    touchProject(tx, projectId, now)
-  })
-}
-
-export function persistFormatGenerationError(
-  projectId: number,
-  conceptRowId: number,
-  formatRowId: number,
-  promptDraft: string,
-  generationError: string
-) {
-  const now = new Date()
-
-  db.transaction((tx) => {
-    tx.update(studioConceptFormats)
-      .set({
-        promptDraft,
-        generationError,
-        updatedAt: now
-      })
-      .where(eq(studioConceptFormats.id, formatRowId))
-      .run()
-
-    tx.update(studioConcepts)
-      .set({ updatedAt: now })
-      .where(eq(studioConcepts.id, conceptRowId))
-      .run()
-
-    touchProject(tx, projectId, now)
-  })
-}
-
 export function persistGeneratedFormats(
   projectId: number,
   conceptRow: StudioConceptRow,
   generatedFormats: Array<StudioFormatGenerationOutcome & { formatRow: StudioConceptFormatRow }>,
-  resolution: string,
+  resolution: string | undefined,
   mode: StudioVariantMode = 'final'
 ) {
   const generatedAt = new Date()
@@ -521,16 +353,7 @@ export function persistGeneratedFormats(
         .values({
           formatId: formatRow.id,
           variantKey: variant.id,
-          label: variant.label,
-          mode: variant.mode,
-          prompt: variant.prompt,
-          imageUrl: variant.imageUrl,
-          thumbnailUrl: variant.thumbnailUrl,
-          imageMimeType: variant.imageMimeType ?? null,
-          imageFileSize: variant.imageFileSize ?? null,
-          imageWidth: variant.imageWidth ?? null,
-          imageHeight: variant.imageHeight ?? null,
-          imageHash: variant.imageHash ?? null,
+          ...variantFields(variant),
           createdAt: new Date(variant.createdAt)
         })
         .run()

@@ -15,6 +15,7 @@ test('migrates existing images and persists scoped version reviews without chang
     expect(output).toContain('Review migration, persistence, project scoping, undo and regeneration: OK')
     expect(output).toContain('Bulk cleanup validation, atomicity, stale reviews, project scoping and retained images: OK')
     expect(output).toContain('Campaign style pauses: persistence, isolation, individual deletion, pinned styles and atomic cleanup: OK')
+    expect(output).toContain('Append ordering, rollback, generation, replacement, reviews and isolation: OK')
     expect(output).toContain('Campaign generation: filtered prompt, paused model output and no-style validation without API calls: OK')
   } finally {
     await rm(directory, { recursive: true, force: true })

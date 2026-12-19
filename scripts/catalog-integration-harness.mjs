@@ -1,5 +1,6 @@
 // Run with Node because better-sqlite3 uses a native addon.
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import { createApp, createError, createRouter, toWebHandler } from 'h3'
 import { createJiti } from 'jiti'
 
@@ -58,4 +59,23 @@ assert.equal(updated.defaultStyleGuideName, 'Guía')
 assert.deepEqual(await request('assets/' + asset.id, 'DELETE'), { success: true })
 assert.deepEqual(await request('brands/' + owner.id, 'DELETE'), { success: true })
 assert.equal(load('../server/utils/style-guides.ts').getStyleGuides().guides[0].brandId, null)
+
+const styles = load('../server/utils/creative-styles.ts')
+const input = { name: ' Café ', description: ' Luz ', isActive: true }
+const style = styles.createCreativeStyle(input)
+assert.equal(style.name, 'Café')
+assert.throws(() => styles.createCreativeStyle(input), error => error.statusCode === 409)
+const edited = styles.updateCreativeStyle(style.id, { ...input, isActive: false })
+assert.equal(edited.isActive, false)
+assert.equal(edited.position, style.position)
+const upload = (body, type) => styles.uploadCreativeStyleReference(style.id, new File([body], 'foto', { type }))
+await assert.rejects(upload('invalid', 'image/svg+xml'), error => error.statusCode === 400)
+const previous = await upload('original', 'image/png')
+const replacement = await upload('replacement', 'image/webp')
+const reference = record => readFile(styles.resolveCreativeStyleReferencePath(record.referenceImageUrl), 'utf8')
+await assert.rejects(reference(previous), { code: 'ENOENT' })
+assert.equal(await reference(replacement), 'replacement')
+assert.equal((await styles.deleteCreativeStyleReference(style.id)).referenceImageUrl, null)
+await assert.rejects(reference(replacement), { code: 'ENOENT' })
+await styles.deleteCreativeStyle(style.id)
 console.log('ok')
