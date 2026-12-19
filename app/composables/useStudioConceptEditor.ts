@@ -1,3 +1,4 @@
+import { getCurrentScope } from 'vue'
 import { trackStudioGeneration } from '../utils/studio-regenerations'
 import type {
 	StudioConcept,
@@ -67,48 +68,47 @@ export async function useStudioConceptEditor() {
 		() => routeParamSlug.value || projectSlug.value,
 	);
 
+	// Capture the editor's scope before fetching so its watchers stop on navigation.
+	const editorScope = getCurrentScope()!;
+	const review = useStudioReview(concepts, routeProjectSlug, regenerateReviewEntry, entry => dotState.value !== "running" && !isConceptGenerating(entry.conceptId), confirmedReviewRatings);
+
 	if (!routeProjectSlug.value) {
 		await router.replace("/studio");
 	}
 
-	if (routeParamSlug.value) {
+	const requestedSlug = routeParamSlug.value;
+	if (requestedSlug) {
 		try {
 			const response = await $fetch<StudioProjectResponse>(
-				`/api/studio/projects/${routeProjectSlug.value}`,
+				`/api/studio/projects/${requestedSlug}`,
 			);
-			setProject(response.project);
+			if (editorScope.active && routeParamSlug.value === requestedSlug) setProject(response.project);
 		} catch (error) {
 			initialLoadError.value = getRequestErrorMessage(error, "No se pudo cargar el proyecto.");
 		}
 	}
 
-	const review = useStudioReview(concepts, routeProjectSlug, regenerateReviewEntry, entry => dotState.value !== "running" && !isConceptGenerating(entry.conceptId), confirmedReviewRatings);
-
-	void ensureInitialConcepts();
-	syncPromptDrafts(concepts.value);
-
-	watch(
-		concepts,
-		(nextConcepts) => {
-			syncPromptDrafts(nextConcepts);
-		},
-		{ deep: true },
-	);
-
-	watch(
-		() => [route.query.concept, route.query.ratio, route.query.variant, route.query.taskFocus],
-		async () => {
-			await applyLibraryFocusFromRoute();
-			const retryId = typeof route.query.retryRegeneration === "string" ? route.query.retryRegeneration : "";
-			if (!dotState.value && retryId && !handledRetries.has(retryId)) {
-				handledRetries.add(retryId);
-				// Consume the click intent so Back/Forward cannot resend a paid generation.
-				void router.replace({ query: { ...route.query, retryRegeneration: undefined } });
-				void retryRegenerationTask(retryId);
-			}
-		},
-		{ immediate: true },
-	);
+	if (editorScope.active && routeParamSlug.value === requestedSlug && !initialLoadError.value) {
+		editorScope.run(() => {
+			void ensureInitialConcepts();
+			watch(concepts, syncPromptDrafts, { deep: true, immediate: true });
+			watch(
+				() => [route.query.concept, route.query.ratio, route.query.variant, route.query.taskFocus],
+				async () => {
+					await applyLibraryFocusFromRoute();
+					if (!editorScope.active) return;
+					const retryId = typeof route.query.retryRegeneration === "string" ? route.query.retryRegeneration : "";
+					if (!dotState.value && retryId && !handledRetries.has(retryId)) {
+						handledRetries.add(retryId);
+						// Consume the click intent so Back/Forward cannot resend a paid generation.
+						void router.replace({ query: { ...route.query, retryRegeneration: undefined } });
+						void retryRegenerationTask(retryId);
+					}
+				},
+				{ immediate: true },
+			);
+		});
+	}
 
 	const exportHasReviews = computed(() => activeStudioExportImages(concepts.value).some(image => image.variant.reviewRating));
 	const exportCounts = computed(() => ({
@@ -153,7 +153,6 @@ export async function useStudioConceptEditor() {
 	async function ensureInitialConcepts() {
 		if (
 			dotState.value ||
-			initialLoadError.value ||
 			concepts.value.length ||
 			hasGeneratedConcepts.value ||
 			!brief.value.projectName ||
