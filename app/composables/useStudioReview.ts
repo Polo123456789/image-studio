@@ -37,10 +37,15 @@ export function useStudioReview(
     || (!entry.variant.reviewExcluded && !regeneratingKeys.value.includes(entry.key)))))
   const reviewTotalPending = computed(() => allEntries.value.filter(entry => !entry.variant.reviewRating && !entry.variant.reviewExcluded && !regeneratingKeys.value.includes(entry.key)).length)
   const reviewPending = computed(() => reviewEntries.value.filter(entry => !entry.variant.reviewRating))
-  const reviewAvailable = computed(() => sessionActive.value
-    ? reviewPending.value.filter(entry => !deferredKeys.value.includes(entry.key))
-      .sort((a, b) => queueOrder.value.indexOf(a.key) - queueOrder.value.indexOf(b.key))
-    : [])
+  const reviewAvailable = computed(() => {
+    if (!sessionActive.value) return []
+    const deferred = new Set(deferredKeys.value)
+    const order = new Map(queueOrder.value.map((key, index) => [key, index]))
+    // A replacement can arrive after the session ends, before undo reopens it.
+    const position = (entry: StudioReviewEntry) => order.get(entry.key) ?? -1
+    return reviewPending.value.filter(entry => !deferred.has(entry.key))
+      .sort((a, b) => position(a) - position(b))
+  })
   const reviewCurrent = computed(() => reviewAvailable.value.find(entry => entry.key === currentKey.value) || reviewAvailable.value[0])
   const reviewCanUndo = computed(() => history.value.some(change => allEntries.value.some(entry => entry.key === change.key)))
   const reviewRegeneratingCount = computed(() => regeneratingKeys.value.length)
