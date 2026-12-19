@@ -109,20 +109,14 @@ export function saveAppSettings(payload: AppSettingsPayload): AppSettingsRespons
   db.insert(appSettings)
     .values({
       id: SETTINGS_ROW_ID,
-      geminiApiKey: normalizedPayload.geminiApiKey,
-      conceptGeneratorPrompt: normalizedPayload.conceptGeneratorPrompt,
-      imageGeneratorPrompt: normalizedPayload.imageGeneratorPrompt,
-      styleGuideReverseEngineeringPrompt: normalizedPayload.styleGuideReverseEngineeringPrompt,
+      ...normalizedPayload,
       createdAt: now,
       updatedAt: now
     })
     .onConflictDoUpdate({
       target: appSettings.id,
       set: {
-        geminiApiKey: normalizedPayload.geminiApiKey,
-        conceptGeneratorPrompt: normalizedPayload.conceptGeneratorPrompt,
-        imageGeneratorPrompt: normalizedPayload.imageGeneratorPrompt,
-        styleGuideReverseEngineeringPrompt: normalizedPayload.styleGuideReverseEngineeringPrompt,
+        ...normalizedPayload,
         updatedAt: now
       }
     })
